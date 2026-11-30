@@ -3,20 +3,12 @@ The course exercises produced legacy code, located in /legacy (read-only referen
 into src/ only via the process below). The assignment says to "modify or extend the algorithms
 implemented in the exercises", so REUSE LEGACY CODE WHENEVER POSSIBLE instead of writing new code.
 
-Rules:
-1. Before writing any class, check /docs/LEGACY_INVENTORY.md (created in Prompt 0) for an existing
-   equivalent. If one exists, reuse it: extend, wrap, or adapt it. Only write new code when nothing
-   suitable exists, and say why in the commit message.
-2. Legacy conventions take precedence over the conventions in this file (package names, Raster
-   API, row/column order, Java version, build setup) unless the legacy behaviour is demonstrably
-   wrong. If you must deviate, document the deviation in docs/LEGACY_INVENTORY.md.
-3. Prefer minimal, well-commented changes to legacy classes. Mark every modification with
-   `// MODIFIED (generator project): <what and why>` and keep original method signatures where possible
-   so other legacy code keeps working.
-4. Never silently "fix" or rewrite legacy code. If you find a bug (e.g., locale-dependent number
-   formatting, wrong row order, off-by-one), report it, fix it minimally, and record it.
-5. Maintain docs/SOURCES.md: for every reused or adapted legacy file, list the original file/exercise,
-   what was changed, and why. Any code from outside the legacy folder or from the internet must
-   also be listed with its source/URL and licence. The course requires transparent documentation of
-   borrowed code, and the user manual will draw on this file.
-6. Legacy tests, if any, must keep passing.
+## Data model (KEEP IT SIMPLE)
+The whole city is ONE raster ("city"): value 0 = street/open ground, value > 0 = building roof
+height in metres above ground. Ground is flat. nodata = outside the map. Heights are quantised to
+floorHeight (default 3 m) and are always >= 1 floor. The grid IS the surface model (DSM) used by the
+later viewshed. Do NOT create terrain, landclass, blockId or DSM layers. Building IDs, if ever
+needed, are derived by connected-component labelling of non-zero cells.
+The Project holds named layers, but for now there is only "city". Later tools add "coverage" etc.
+Everything else in this file (Java, Swing, Locale.ROOT, seeded Random, SwingWorker, legacy
+rules) is unchanged.

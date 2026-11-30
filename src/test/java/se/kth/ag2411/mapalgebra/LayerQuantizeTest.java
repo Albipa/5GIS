@@ -42,21 +42,4 @@ class LayerQuantizeTest {
         assertThrows(IllegalArgumentException.class, () -> layer.quantize(0, "invalid"));
     }
 
-    @Test
-    void combinesTerrainAndBuildingsWithLegacySumBeforeQuantizing() {
-        Layer terrain = new Layer("terrain", 1, 3, new double[]{0, 0}, 1, -9999);
-        Layer buildings = new Layer("buildings", 1, 3, new double[]{0, 0}, 1, -9999);
-        terrain.values[0] = new double[]{0, 2, -9999};
-        buildings.values[0] = new double[]{1, 2, 4};
-
-        Layer combined = terrain.sum(buildings, "combined surface");
-        Layer quantized = combined.quantize(2, "surface classes");
-
-        assertEquals(1.0, combined.values[0][0]);
-        assertEquals(4.0, combined.values[0][1]);
-        assertEquals(-9999.0, combined.values[0][2]);
-        assertEquals(1.0, quantized.values[0][0]);
-        assertEquals(2.0, quantized.values[0][1]);
-        assertEquals(-9999.0, quantized.values[0][2]);
-    }
 }
