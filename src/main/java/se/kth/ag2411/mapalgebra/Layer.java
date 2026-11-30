@@ -402,6 +402,63 @@ public class Layer {
 		return localSum(inLayer, outLayerName);
 	}
 
+	// MODIFIED (generator project): Add equal-width quantization because the legacy
+	// map algebra has no quantizer; retain grid and Nodata behavior through blank().
+	public Layer quantize(int classes, String outLayerName) {
+		if (classes <= 0) {
+			throw new IllegalArgumentException("Class count must be positive");
+		}
+
+		for (int row = 0; row < nRows; row++) {
+			for (int col = 0; col < nCols; col++) {
+				double value = values[row][col];
+				if (!isNoData(value, nullValue) && !Double.isFinite(value)) {
+					throw new IllegalArgumentException("Cannot quantize non-finite value at row "
+							+ row + ", column " + col);
+				}
+			}
+		}
+
+		double min = getMin();
+		double max = getMax();
+		Layer output = blank(outLayerName);
+		if (Double.isNaN(min) || Double.isNaN(max)) {
+			return output;
+		}
+
+		if (min == max) {
+			for (int row = 0; row < nRows; row++) {
+				for (int col = 0; col < nCols; col++) {
+					double value = values[row][col];
+					if (!isNoData(value, nullValue)) {
+						output.values[row][col] = 1;
+					}
+				}
+			}
+			return output;
+		}
+
+		double scale = Math.max(Math.abs(min), Math.abs(max));
+		double scaledMin = min / scale;
+		double scaledRange = max / scale - scaledMin;
+		for (int row = 0; row < nRows; row++) {
+			for (int col = 0; col < nCols; col++) {
+				double value = values[row][col];
+				if (isNoData(value, nullValue)) {
+					continue;
+				}
+				double fraction = (value / scale - scaledMin) / scaledRange;
+				if (fraction >= 1.0) {
+					output.values[row][col] = classes;
+					continue;
+				}
+				int classIndex = (int) Math.floor(fraction * classes) + 1;
+				output.values[row][col] = Math.max(1, Math.min(classes, classIndex));
+			}
+		}
+		return output;
+	}
+
 	private boolean isNoData(double value, double noDataValue) {
 		return Double.isNaN(value) || value == noDataValue;
 	}
