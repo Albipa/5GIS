@@ -27,13 +27,15 @@ The following adaptations and algorithms are in use:
 | Adapted file | Changes | Reason |
 |---|---|---|
 | `src/main/java/se/kth/ag2411/mapalgebra/Layer.java` (from `Legacy/Layer.java`) | Kept both legacy constructors and public fields. Replaced the silent positional ASCII-grid read with validated, case-insensitive header parsing, support for `xllcenter`/`yllcenter` converted to the legacy lower-left-corner origin, wrapped cell rows, dimensional/line-specific errors, and explicit UTF-8. Added `save(String, int)` for locale-independent configurable decimals; retained `save(String)` with six decimal places and stopped truncating fractional grid metadata. Exposed nodata-aware `getMin()`/`getMax()` (NaN for all-nodata rasters), safe all-nodata image scaling, deep-copy/blank helpers, and `sum` overloads. Updated `localSum` to validate origin and treat NaN as nodata. | Meet raster/ASCII-grid requirements while reusing the existing `Layer` implementation and preserving its API. |
-| `src/main/java/se/kth/ag2411/mapalgebra/CityGenerator.java` | New seeded generator grows random four-connected building footprints on one output raster. Valid unbuilt cells remain 0 (street/open ground); each footprint receives one positive height in floor-height increments (3 m by default); Nodata extent cells remain Nodata. | No legacy city/building-layout generator exists. The implementation uses the legacy `Layer` grid and `blankLike` helper rather than creating terrain, landclass, or block-ID layers. |
+| `src/main/java/kth/gis5g/generator/CityGenerator.java` | New seeded Voronoi generator places seeds, assigns quantized heights, and rasterizes building and street cells into one output raster. | No legacy city/building-layout or Voronoi generator exists. |
+| `src/main/java/kth/gis5g/generator/Raster.java` | New return type extends the imported legacy `Layer`, preserving its raster storage and metadata while recording the exact requested city dimensions. | Keeps the public API's `Raster` return type while reusing the legacy raster implementation. |
+| `src/main/java/kth/gis5g/generator/CityParams.java` and `ProgressListener.java` | New immutable generation parameters and row-progress callback for the specified generator API. | Required by the feature API; no legacy equivalents exist. |
 | `src/main/java/se/kth/ag2411/mapalgebra/Layer.java#quantize(int, String)` | Added equal-width quantization over valid raster min/max, preserving Nodata and using one-based class IDs; constant valid rasters map to class 1. | The legacy class has no quantizer. This remains a generic map-algebra helper and is not used to construct city heights. |
 
 `Legacy/Layer.java` remains unchanged as the read-only original. Changes in the imported copy are marked
 with `// MODIFIED (generator project): ...` in source. Focused raster tests are in
 `src/test/java/se/kth/ag2411/mapalgebra/LayerAsciiGridTest.java`; city generator tests are in
-`src/test/java/se/kth/ag2411/mapalgebra/CityGeneratorTest.java`.
+`src/test/java/kth/gis5g/generator/CityGeneratorTest.java`.
 
 Any future reused or adapted legacy file must add:
 
