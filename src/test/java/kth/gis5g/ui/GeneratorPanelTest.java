@@ -1,0 +1,88 @@
+package kth.gis5g.ui;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.swing.JButton;
+import javax.swing.SwingUtilities;
+
+import org.junit.jupiter.api.Test;
+
+import kth.gis5g.generator.Raster;
+import kth.gis5g.generator.CityParams;
+import kth.gis5g.project.Project;
+import kth.gis5g.view.RasterView;
+
+class GeneratorPanelTest {
+
+    @Test
+    void generateButtonAddsCityToProjectAndFitsTheBoundView() throws Exception {
+        Project project = new Project();
+        AtomicReference<RasterView> viewReference = new AtomicReference<>();
+
+        SwingUtilities.invokeAndWait(() -> {
+            RasterView rasterView = new RasterView();
+            GeneratorPanel panel = new GeneratorPanel();
+            panel.bind(project, rasterView);
+            JButton generateButton = findButton(panel, "Generate");
+            assertNotNull(generateButton);
+            generateButton.doClick();
+            viewReference.set(rasterView);
+        });
+
+        long deadline = System.nanoTime() + 10_000_000_000L;
+        Raster displayed = null;
+        while (System.nanoTime() < deadline) {
+            SwingUtilities.invokeAndWait(() -> { });
+            displayed = viewReference.get().getRaster();
+            if (displayed != null) {
+                break;
+            }
+            Thread.sleep(10);
+        }
+
+        assertNotNull(displayed, "Background generation should populate the raster view");
+        assertSame(displayed, project.getLayer("city"));
+        assertTrue(project.getLayers().containsKey("city"));
+        assertEquals(42, project.getCityParams().orElseThrow().seed());
+        assertEquals(500, displayed.nCols);
+        assertEquals(500, displayed.nRows);
+    }
+
+    @Test
+    void restoredParametersRoundTripThroughTheGeneratorControls() throws Exception {
+        CityParams expected = new CityParams(4.5, 3.5, 1.5, 1, 0, 9031,
+                CityParams.SeedStyle.RELAXED, 0.2, 3, 0.125, true,
+                CityParams.HeightMode.CITY_CENTER_FALLOFF, 6, 21, 1.5, 3, 60);
+        AtomicReference<CityParams> actual = new AtomicReference<>();
+
+        SwingUtilities.invokeAndWait(() -> {
+            GeneratorPanel panel = new GeneratorPanel();
+            panel.setParams(expected);
+            actual.set(panel.getParams());
+        });
+
+        assertEquals(expected, actual.get());
+    }
+
+    private static JButton findButton(Container container, String text) {
+        for (Component component : container.getComponents()) {
+            if (component instanceof JButton button && text.equals(button.getText())) {
+                return button;
+            }
+            if (component instanceof Container child) {
+                JButton found = findButton(child, text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+}

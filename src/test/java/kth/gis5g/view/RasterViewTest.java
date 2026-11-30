@@ -2,6 +2,7 @@ package kth.gis5g.view;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Color;
@@ -22,6 +23,22 @@ import kth.gis5g.generator.Raster;
 import se.kth.ag2411.mapalgebra.Layer;
 
 class RasterViewTest {
+
+    @Test
+    void emptyViewCanPaintBeforeAGeneratedCityIsAvailable() {
+        RasterView view = new RasterView();
+        view.setSize(400, 300);
+        BufferedImage canvas = new BufferedImage(400, 300, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = canvas.createGraphics();
+        try {
+            view.paint(graphics);
+        } finally {
+            graphics.dispose();
+        }
+
+        assertNull(view.getRaster());
+        assertNotEquals(0, canvas.getRGB(200, 150));
+    }
 
     @Test
     void paintsRasterAndAcceptsAlignedMarkersAndCoverageOverlays() {
@@ -68,6 +85,22 @@ class RasterViewTest {
                 System.currentTimeMillis(), 0, cursorX, cursorY, 0, false));
 
         assertEquals(beforeZoom, hoveredCell.get());
+    }
+
+    @Test
+    void importedLayerOriginIsIncludedInHoverCoordinates() {
+        Layer imported = new Layer("imported", 2, 2,
+                new double[]{500000, 6500000}, 2.5, -9999);
+        RasterView view = new RasterView(Raster.fromLayer(imported));
+        view.setSize(400, 300);
+        view.fitToView();
+        AtomicReference<String> coordinates = new AtomicReference<>();
+        view.setCellHoverListener((row, col, x, y, value) ->
+                coordinates.set(row + ":" + col + ":" + x + ":" + y));
+
+        moveMouse(view, 168, 118);
+
+        assertEquals("0:0:500001.25:6500003.75", coordinates.get());
     }
 
     @Test

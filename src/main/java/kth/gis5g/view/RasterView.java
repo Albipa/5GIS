@@ -48,22 +48,28 @@ public final class RasterView extends MapPanel {
     private Timer pendingClickTimer;
     private CellHit pendingClick;
 
-    public RasterView(Raster raster) {
-        this(raster, ColorRamp.forRaster(requireRaster(raster)));
-    }
-
-    public RasterView(Raster raster, ColorRamp colorRamp) {
-        super(renderCity(requireRaster(raster), colorRamp), 1);
-        if (colorRamp == null) {
-            throw new IllegalArgumentException("Color ramp must not be null");
-        }
-        this.raster = raster;
-        this.colorRamp = colorRamp;
+    public RasterView() {
+        super(new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), 1);
         this.cityImage = image;
         setOpaque(true);
         setBackground(new Color(232, 232, 232));
         setPreferredSize(new Dimension(900, 700));
         installMouseHandlers();
+    }
+
+    public RasterView(Raster raster) {
+        this(raster, ColorRamp.forRaster(requireRaster(raster)));
+    }
+
+    public RasterView(Raster raster, ColorRamp colorRamp) {
+        this();
+        if (colorRamp == null) {
+            throw new IllegalArgumentException("Color ramp must not be null");
+        }
+        this.raster = requireRaster(raster);
+        this.colorRamp = colorRamp;
+        this.cityImage = colorRamp.render(raster);
+        this.image = cityImage;
     }
 
     public void setRaster(Raster raster) {
@@ -87,6 +93,9 @@ public final class RasterView extends MapPanel {
         if (colorRamp == null) {
             throw new IllegalArgumentException("Color ramp must not be null");
         }
+        if (raster == null) {
+            throw new IllegalStateException("A city raster is required before setting its color ramp");
+        }
         this.colorRamp = colorRamp;
         this.cityImage = colorRamp.render(raster);
         this.image = cityImage;
@@ -96,6 +105,9 @@ public final class RasterView extends MapPanel {
     public void setOverlays(List<OverlayLayer> overlays) {
         if (overlays == null) {
             throw new IllegalArgumentException("Overlay list must not be null");
+        }
+        if (raster == null) {
+            throw new IllegalStateException("A city raster is required before setting overlays");
         }
         List<OverlayLayer> checked = new ArrayList<>(overlays.size());
         List<BufferedImage> rendered = new ArrayList<>(overlays.size());
@@ -120,6 +132,9 @@ public final class RasterView extends MapPanel {
         if (markers == null) {
             throw new IllegalArgumentException("Marker list must not be null");
         }
+        if (raster == null) {
+            throw new IllegalStateException("A city raster is required before setting markers");
+        }
         for (MarkerPoint marker : markers) {
             if (marker == null || marker.row() >= raster.nRows || marker.col() >= raster.nCols) {
                 throw new IllegalArgumentException("Markers must be non-null and within the raster");
@@ -138,6 +153,9 @@ public final class RasterView extends MapPanel {
     }
 
     public void fitToView() {
+        if (raster == null) {
+            return;
+        }
         int width = getWidth();
         int height = getHeight();
         if (width <= 0 || height <= 0) {
@@ -154,6 +172,15 @@ public final class RasterView extends MapPanel {
 
     @Override
     protected void drawMap(Graphics graphics) {
+        if (raster == null) {
+            graphics.setColor(getForeground());
+            String message = "Generate a city to begin";
+            int x = Math.max(12, (getWidth() - graphics.getFontMetrics().stringWidth(message)) / 2);
+            int y = Math.max(graphics.getFontMetrics().getAscent(),
+                    (getHeight() + graphics.getFontMetrics().getAscent()) / 2);
+            graphics.drawString(message, x, y);
+            return;
+        }
         if (zoom == 0) {
             fitToView();
         }
@@ -271,7 +298,7 @@ public final class RasterView extends MapPanel {
     }
 
     private CellHit cellAt(int screenX, int screenY) {
-        if (zoom <= 0) {
+        if (raster == null || zoom <= 0) {
             return null;
         }
         int col = (int) Math.floor((screenX - offsetX) / zoom);
@@ -279,8 +306,9 @@ public final class RasterView extends MapPanel {
         if (row < 0 || row >= raster.nRows || col < 0 || col >= raster.nCols) {
             return null;
         }
-        double x = cellCenter(col, raster.widthMetres, raster.resolution);
-        double y = raster.heightMetres - cellCenter(row, raster.heightMetres, raster.resolution);
+        double x = raster.origin[0] + cellCenter(col, raster.widthMetres, raster.resolution);
+        double y = raster.origin[1] + raster.heightMetres
+                - cellCenter(row, raster.heightMetres, raster.resolution);
         return new CellHit(row, col, x, y, raster.values[row][col]);
     }
 
@@ -405,13 +433,6 @@ public final class RasterView extends MapPanel {
         return start + Math.min(cellSize, extent - start) / 2;
     }
 
-    private static BufferedImage renderCity(Raster raster, ColorRamp ramp) {
-        if (ramp == null) {
-            throw new IllegalArgumentException("Color ramp must not be null");
-        }
-        return ramp.render(raster);
-    }
-
     private static Raster requireRaster(Raster raster) {
         if (raster == null) {
             throw new IllegalArgumentException("City raster must not be null");
@@ -477,6 +498,9 @@ public final class RasterView extends MapPanel {
     private final class WheelZoomHandler implements MouseWheelListener {
         @Override
         public void mouseWheelMoved(MouseWheelEvent event) {
+            if (raster == null) {
+                return;
+            }
             if (zoom == 0) {
                 fitToView();
             }

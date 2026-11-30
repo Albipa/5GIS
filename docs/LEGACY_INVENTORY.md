@@ -10,13 +10,13 @@ The legacy sources were imported into the Maven layout, preserving their package
 
 | Item | Finding |
 |---|---|
-| Java source level | Not specified in the repository. The source uses Java 8-era or older APIs and syntax (plain classes, Swing/AWT, `java.util.ArrayList`/`HashMap`; no build-specific language features). A build should not claim a Java level unless a manifest/build file is added. |
-| Build tool | None found: no `pom.xml`, Gradle files, wrapper, Makefile, IDE project, or script was present. |
-| Dependencies | JDK only. External APIs are `java.awt`, `java.awt.image`, `java.io`, `java.util`, `javax.swing`, and `javax.swing` components. |
+| Java source level | Java 17, configured by `pom.xml`. |
+| Build tool | Maven, configured by `pom.xml`. |
+| Dependencies | Spring Boot 3.5.7 starter and test dependencies; raster, generator, and Swing UI code use JDK APIs. |
 | GUI toolkit | Swing/AWT. `Ex03` creates a `JFrame`/`JScrollPane`; `MapPanel` extends `JPanel` and draws a scaled `BufferedImage`. |
 | Package names | Map-algebra code uses `se.kth.ag2411.mapalgebra`; network code uses `se.kth.ag2411.network`. |
-| Entry points | `se.kth.ag2411.mapalgebra.Ex03.main(String[])` and `se.kth.ag2411.network.Ex04.main(String[])`. |
-| Tests | No test files or test framework dependencies/configuration were found. |
+| Entry points | `kth.gis5g.ui.MainFrame.main(String[])`, `se.kth.ag2411.Application.main(String[])`, legacy `Ex03`, `Ex04`, and `kth.gis5g.view.RasterDemo`. |
+| Tests | JUnit 5 tests run by Maven Surefire. |
 | Legacy location | Repository folder is named `Legacy/` (capital L). It is the documented source inventory for the user-level legacy location described by `agents.md`. |
 
 ### Entry-point usage
@@ -84,6 +84,14 @@ The legacy sources were imported into the Maven layout, preserving their package
   - Image coordinate origin is Swing top-left; no world-coordinate or raster-origin conversion.
   - Public mutable fields and no property-change/invalidation support.
 
+### Current application UI
+
+- `kth.gis5g.project.Project` stores named legacy `Layer` instances, exposes immutable layer-map snapshots, and tracks optional original `CityParams` for the `city` layer; imported grids may not have them.
+- `kth.gis5g.ui.ToolPanel` defines the application tool-panel contract; `GeneratorPanel` supplies grouped city parameters, presets, validation, and background generation.
+- `kth.gis5g.ui.MainFrame` composes tool tabs, the central `RasterView`, a status/progress bar, and File/View/Help menus. It is a standalone Swing entry point and does not replace the Spring Boot `Application` entry point.
+- `RasterView()` provides an empty state for the workbench before a generated city is available; generated results are installed through `setRaster`.
+- `kth.gis5g.io.CityFileService` reuses the adapted legacy ASCII-grid reader/writer for city save/open and handles the projection and optional generator-properties sidecars.
+
 ### `Legacy/Network.java`
 
 - **Package:** `se.kth.ag2411.network`
@@ -145,7 +153,7 @@ The legacy sources were imported into the Maven layout, preserving their package
 | Focal variety/neighbourhood | **Partial**: `Layer.focalVariety` and private neighbourhood builder implement square/circular radius searches. | **Extend**: preserve method and shape semantics while validating radius and adding 4/8/weighted or configurable neighbourhood support. | Directly reusable for circle/square variety, but public API and border/nodata semantics are incomplete. |
 | Zonal minimum | **Partial**: `Layer.zonalMinimum` implements zone grouping and minimums. | **Extend**: reuse minimally and repair zone/minimum/nodata edge cases. | Core algorithm exists, but a zone with no valid value can cause an invalid result or unboxing issue. |
 | Cellwise map-algebra framework | **Partial**: only three named methods in `Layer`; no general expression or operator framework. | **Wrap/extend**: implement general modern operations using `Layer` as the base or adapter. | Reuse existing operations, but do not copy CLI logic into application domain classes. |
-| City/building layout | **Not at all**: `Layer` stores raster cells but has no city or building-footprint generator. | **New algorithm using one legacy `Layer` grid** | Generate connected building footprints directly in the city raster; 0 remains street/open ground, positive values are roof heights, and Nodata marks outside the extent. Do not combine separate terrain/building layers. |
+| City/building layout | **Not at all**: `Layer` stores raster cells but has no city or building-footprint generator. | **New algorithm using one legacy `Layer` grid** | Assign cells to seeded Voronoi blocks, draw street bands around exact Voronoi edges, and store one quantized height per non-empty block. Zero represents streets/open ground; generated cells do not use Nodata. |
 | Quantization | **Not at all in original legacy code**; the imported `Layer` now has `quantize(int, String)`. | **Extend imported `Layer`**. | Equal-width quantization is new; it reuses legacy-derived Nodata-aware extrema and blank-grid helpers. |
 | Smoothing | **Not at all**: `focalVariety` counts distinct neighborhood values and is not a mean/median smoother. | **Do not repurpose focal variety**; add a separate operation only if required. | No suitable legacy smoothing operation exists. |
 | Colour/legend rendering | **Partial**: legacy `Layer.toImage` and `toImage(double[])` produce grayscale/random categorical images; new `ColorRamp` provides city heights, neutral streets, and transparent Nodata. | **Extend/wrap**: retain `BufferedImage` integration with a deterministic ramp and legend. | The legacy palette has no range legend; city rendering is implemented separately to preserve old behavior. |
@@ -169,7 +177,7 @@ The legacy sources were imported into the Maven layout, preserving their package
 | Row/coordinate convention | Rows are array row-major, top row first; origin has only `[x, y]` and save uses corner headers. | No conflicting convention is specified. | Document row 0/top-left semantics and add explicit affine conversion; do not silently switch to a different convention. |
 | Nodata | Exact sentinel equality and ad hoc `NaN` handling. | No conflicting convention is specified. | Centralize nodata/NaN handling in a small utility/adaptor and carry the legacy sentinel in copied classes. |
 | Locale | Native `Double.parseDouble`/`Double.toString` style and integer casting in save. | No conflicting convention is specified. | Add explicit dot-decimal, locale-neutral I/O, but keep this as a minimal bug fix with inventory/source documentation. |
-| GUI threading/lifecycle | Swing code calls UI setup in `main` with `EXIT_ON_CLOSE`. | No conflicting convention is specified. | Do not embed legacy entry points unchanged; reuse `MapPanel` and introduce application lifecycle control separately. |
+| GUI threading/lifecycle | Legacy examples create a `JFrame` directly and use `EXIT_ON_CLOSE`. | No conflicting convention is specified. | Keep legacy entry points intact; the new `MainFrame` uses the adapted `RasterView` and runs UI setup on the Swing event dispatch thread. |
 | Network I/O | Hard-coded header skip and comma parsing. | No conflicting convention is specified. | Keep only graph classes as adapters initially; replace I/O with validated CSV/network I/O under the application package.
 
 ## 5. Proposed project layout
