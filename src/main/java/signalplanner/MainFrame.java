@@ -1,13 +1,19 @@
 package signalplanner;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
+import javax.swing.BorderFactory;
+import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
@@ -16,6 +22,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.SwingWorker;
 
 /** Main window: open raster, set parameters, run planning, export results. */
@@ -23,9 +30,16 @@ public class MainFrame extends JFrame {
 
     private Layer elevation;
     private Layer coverage;
-    private List<Station> selected = new ArrayList<>();
+    private List<Station> selected = List.of();
+    private BufferedImage elevationImage;
+    private BufferedImage coverageImage;
 
-    private MapPanel mapPanel = new MapPanel();
+    private final MapPanel mapPanel = new MapPanel();
+    private final JToggleButton elevationView = new JToggleButton("Elevation", true);
+    private final JToggleButton coverageView = new JToggleButton("Coverage");
+    private final JLabel resultSummary = new JLabel();
+    private final CardLayout legendLayout = new CardLayout();
+    private final JPanel mapLegend = new JPanel(legendLayout);
     private JTextField kField = new JTextField("5", 4);
     private JTextField antennaField = new JTextField("10", 4);
     private JTextField radiusField = new JTextField("500", 4);
@@ -65,8 +79,62 @@ public class MainFrame extends JFrame {
         planningProgress.setVisible(false);
 
         add(controls, BorderLayout.NORTH);
-        add(mapPanel, BorderLayout.CENTER);
+        add(createMapView(), BorderLayout.CENTER);
         add(planningProgress, BorderLayout.SOUTH);
+    }
+
+    private JPanel createMapView() {
+        ButtonGroup views = new ButtonGroup();
+        views.add(elevationView);
+        views.add(coverageView);
+        coverageView.setEnabled(false);
+        elevationView.addActionListener(e -> updateMapView());
+        coverageView.addActionListener(e -> updateMapView());
+
+        JPanel viewButtons = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
+        viewButtons.add(elevationView);
+        viewButtons.add(coverageView);
+        resultSummary.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 12));
+        resultSummary.setToolTipText("Percentage of valid cells covered by at least one selected station");
+        JPanel mapControls = new JPanel(new BorderLayout());
+        mapControls.add(viewButtons, BorderLayout.WEST);
+        mapControls.add(resultSummary, BorderLayout.EAST);
+
+        JPanel elevationLegend = new JPanel(new FlowLayout(FlowLayout.LEADING, 12, 6));
+        elevationLegend.add(new JLabel("Elevation (lighter = lower)"));
+        elevationLegend.add(legendItem("No data", MapPanel.NO_DATA_COLOR));
+        JPanel coverageLegend = new JPanel(new FlowLayout(FlowLayout.LEADING, 12, 6));
+        coverageLegend.add(legendItem("Covered", MapPanel.COVERED_COLOR));
+        coverageLegend.add(legendItem("Uncovered", MapPanel.UNCOVERED_COLOR));
+        coverageLegend.add(legendItem("No data", MapPanel.NO_DATA_COLOR));
+        coverageLegend.add(legendItem("Selected station", MapPanel.STATION_COLOR));
+        mapLegend.add(elevationLegend, "Elevation");
+        mapLegend.add(coverageLegend, "Coverage");
+        mapLegend.setVisible(false);
+
+        JPanel view = new JPanel(new BorderLayout());
+        view.add(mapControls, BorderLayout.NORTH);
+        view.add(mapPanel, BorderLayout.CENTER);
+        view.add(mapLegend, BorderLayout.SOUTH);
+        return view;
+    }
+
+    private static JPanel legendItem(String text, Color color) {
+        JPanel swatch = new JPanel();
+        swatch.setPreferredSize(new Dimension(13, 13));
+        swatch.setBackground(color);
+        swatch.setBorder(BorderFactory.createLineBorder(new Color(0x69727C)));
+
+        JPanel item = new JPanel(new FlowLayout(FlowLayout.LEADING, 5, 0));
+        item.add(swatch);
+        item.add(new JLabel(text));
+        return item;
+    }
+
+    private void updateMapView() {
+        boolean showCoverage = coverageView.isSelected();
+        mapPanel.showMap(showCoverage ? coverageImage : elevationImage, showCoverage ? selected : List.of());
+        legendLayout.show(mapLegend, showCoverage ? "Coverage" : "Elevation");
     }
 
     /** Lets the user pick an .asc file and loads it as the elevation layer. */
@@ -75,8 +143,15 @@ public class MainFrame extends JFrame {
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             try {
                 elevation = new Layer("elevation", chooser.getSelectedFile().getPath());
+                elevationImage = MapPanel.renderElevation(elevation);
                 coverage = null;
-                mapPanel.showLayer(elevation);
+                coverageImage = null;
+                selected = List.of();
+                resultSummary.setText("");
+                elevationView.setSelected(true);
+                coverageView.setEnabled(false);
+                mapLegend.setVisible(true);
+                updateMapView();
             } catch (IOException ex) {
                 JOptionPane.showMessageDialog(this, "Could not read raster: " + ex.getMessage());
             }
@@ -102,7 +177,9 @@ public class MainFrame extends JFrame {
         }
 
         Layer input = elevation;
-        record PlanningResult(List<Station> stations, Layer coverage, double coveredPercent) {}
+        BufferedImage inputImage = elevationImage;
+        record PlanningResult(List<Station> stations, Layer coverage, double coveredPercent,
+                              BufferedImage coverageImage) {}
 
         SwingWorker<PlanningResult, Void> worker = new SwingWorker<>() {
             @Override
@@ -115,7 +192,8 @@ public class MainFrame extends JFrame {
                 List<Station> stations = planner.selectBest(candidates, k);
                 Layer coverageMap = planner.coverageMap(stations, input);
                 double coveredPercent = planner.coveredPercent(stations, input);
-                return new PlanningResult(stations, coverageMap, coveredPercent);
+                BufferedImage resultImage = MapPanel.renderCoverage(inputImage, coverageMap);
+                return new PlanningResult(stations, coverageMap, coveredPercent, resultImage);
             }
 
             @Override
@@ -125,10 +203,12 @@ public class MainFrame extends JFrame {
                     PlanningResult result = get();
                     selected = result.stations();
                     coverage = result.coverage();
-                    mapPanel.showLayer(coverage);
-                    mapPanel.showStations(selected);
-                    JOptionPane.showMessageDialog(MainFrame.this,
-                            String.format(Locale.ROOT, "Area covered: %.1f %%", result.coveredPercent()));
+                    coverageImage = result.coverageImage();
+                    resultSummary.setText(String.format(Locale.ROOT, "Coverage %.1f%%   |   Stations %d",
+                            result.coveredPercent(), selected.size()));
+                    coverageView.setEnabled(true);
+                    coverageView.setSelected(true);
+                    updateMapView();
                 } catch (ExecutionException ex) {
                     JOptionPane.showMessageDialog(MainFrame.this, "Planning failed: " + ex.getCause(),
                             "Planning failed", JOptionPane.ERROR_MESSAGE);
