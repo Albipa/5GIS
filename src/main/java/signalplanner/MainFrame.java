@@ -42,7 +42,7 @@ public class MainFrame extends JFrame {
     private final JPanel mapLegend = new JPanel(legendLayout);
     private JTextField kField = new JTextField("5", 4);
     private JTextField antennaField = new JTextField("10", 4);
-    private JTextField radiusField = new JTextField("500", 4);
+    private JTextField radiusField = new JTextField("50", 4);
     private final JButton openButton = new JButton("Open raster");
     private final JButton runButton = new JButton("Run");
     private final JButton exportButton = new JButton("Export");
