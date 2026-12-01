@@ -10,16 +10,16 @@ public class Station {
     private int col;
     private double groundHeight;   // elevation at the station cell
     private double antennaHeight;  // height of the antenna above the ground/roof
-    private double range;          // coverage range in map units (e.g. metres)
+    private double radius;         // coverage radius in map units (e.g. metres)
     private boolean[][] coverage;  // true = cell is visible from this station
     private int coveredCells;      // number of covered cells (population will replace this later)
 
-    public Station(int row, int col, double groundHeight, double antennaHeight, double range) {
+    public Station(int row, int col, double groundHeight, double antennaHeight, double radius) {
         this.row = row;
         this.col = col;
         this.groundHeight = groundHeight;
         this.antennaHeight = antennaHeight;
-        this.range = range;
+        this.radius = radius;
     }
 
     /** Absolute height of the antenna tip, used as the viewpoint for line of sight. */
@@ -31,7 +31,7 @@ public class Station {
     public int getCol() { return col; }
     public double getGroundHeight() { return groundHeight; }
     public double getAntennaHeight() { return antennaHeight; }
-    public double getRange() { return range; }
+    public double getRadius() { return radius; }
 
     public boolean[][] getCoverage() { return coverage; }
     public void setCoverage(boolean[][] coverage) { this.coverage = coverage; }

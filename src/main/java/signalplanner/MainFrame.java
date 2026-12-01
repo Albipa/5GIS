@@ -1,6 +1,7 @@
 package signalplanner;
 
 import java.awt.BorderLayout;
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.ArrayList;
@@ -8,6 +9,7 @@ import java.util.List;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
@@ -16,12 +18,13 @@ import javax.swing.JTextField;
 public class MainFrame extends JFrame {
 
     private Layer elevation;
+    private Layer coverage;
     private List<Station> selected = new ArrayList<>();
 
     private MapPanel mapPanel = new MapPanel();
     private JTextField kField = new JTextField("5", 4);
     private JTextField antennaField = new JTextField("10", 4);
-    private JTextField rangeField = new JTextField("500", 4);
+    private JTextField radiusField = new JTextField("500", 4);
 
     public MainFrame() {
         super("Signal Site Planner");
@@ -37,12 +40,20 @@ public class MainFrame extends JFrame {
 
         JPanel controls = new JPanel();
         controls.add(openButton);
+        JLabel kLabel = new JLabel("K");
+        kLabel.setLabelFor(kField);
+        controls.add(kLabel);
         controls.add(kField);
+        JLabel antennaLabel = new JLabel("Antenna height (m)");
+        antennaLabel.setLabelFor(antennaField);
+        controls.add(antennaLabel);
         controls.add(antennaField);
-        controls.add(rangeField);
+        JLabel radiusLabel = new JLabel("Radius (m)");
+        radiusLabel.setLabelFor(radiusField);
+        controls.add(radiusLabel);
+        controls.add(radiusField);
         controls.add(runButton);
         controls.add(exportButton);
-        // TODO: add labels for K / antenna height / range
 
         add(controls, BorderLayout.NORTH);
         add(mapPanel, BorderLayout.CENTER);
@@ -54,6 +65,7 @@ public class MainFrame extends JFrame {
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             try {
                 elevation = new Layer("elevation", chooser.getSelectedFile().getPath());
+                coverage = null;
                 mapPanel.showLayer(elevation);
             } catch (IOException ex) {
                 JOptionPane.showMessageDialog(this, "Could not read raster: " + ex.getMessage());
@@ -69,16 +81,16 @@ public class MainFrame extends JFrame {
         }
         int k = Integer.parseInt(kField.getText());
         double antennaHeight = Double.parseDouble(antennaField.getText());
-        double range = Double.parseDouble(rangeField.getText());
+        double radius = Double.parseDouble(radiusField.getText());
 
-        SitePlanner planner = new SitePlanner(antennaHeight, range);
+        SitePlanner planner = new SitePlanner(antennaHeight, radius);
         List<Station> candidates = planner.findCandidates(elevation);
         for (Station s : candidates) {
             planner.computeCoverage(s, elevation);
         }
         selected = planner.selectBest(candidates, k);
 
-        Layer coverage = planner.coverageMap(selected, elevation);
+        coverage = planner.coverageMap(selected, elevation);
         mapPanel.showLayer(coverage);
         mapPanel.showStations(selected);
 
@@ -88,13 +100,32 @@ public class MainFrame extends JFrame {
 
     /** Writes the selected stations to CSV and the coverage map to ASCII Grid. */
     private void exportResults() {
-        // TODO: let the user choose an output folder
-        try (PrintWriter csv = new PrintWriter("stations.csv")) {
+        if (coverage == null) {
+            JOptionPane.showMessageDialog(this, "Run planning before exporting.");
+            return;
+        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Choose Output Folder");
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        if (chooser.showDialog(this, "Select Folder") != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        File outputFolder = chooser.getSelectedFile();
+        try (PrintWriter csv = new PrintWriter(new File(outputFolder, "stations.csv"))) {
             csv.println("id,x,y,row,col,ground_height,antenna_height");
-            // TODO: one line per station, x/y via elevation.getX(col) / elevation.getY(row)
+            int id = 1;
+            for (Station station : selected) {
+                int row = station.getRow();
+                int col = station.getCol();
+                csv.println(id + "," + elevation.getX(col) + "," + elevation.getY(row)
+                        + "," + row + "," + col + "," + station.getGroundHeight()
+                        + "," + station.getAntennaHeight());
+                id++;
+            }
+            coverage.save(new File(outputFolder, "coverage.asc").getPath());
         } catch (IOException ex) {
             JOptionPane.showMessageDialog(this, "Export failed: " + ex.getMessage());
         }
-        // TODO: new SitePlanner(...).coverageMap(selected, elevation).save("coverage.asc");
     }
 }
