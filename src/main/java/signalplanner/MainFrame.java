@@ -6,13 +6,17 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutionException;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JProgressBar;
 import javax.swing.JTextField;
+import javax.swing.SwingWorker;
 
 /** Main window: open raster, set parameters, run planning, export results. */
 public class MainFrame extends JFrame {
@@ -25,15 +29,16 @@ public class MainFrame extends JFrame {
     private JTextField kField = new JTextField("5", 4);
     private JTextField antennaField = new JTextField("10", 4);
     private JTextField radiusField = new JTextField("500", 4);
+    private final JButton openButton = new JButton("Open raster");
+    private final JButton runButton = new JButton("Run");
+    private final JButton exportButton = new JButton("Export");
+    private final JProgressBar planningProgress = new JProgressBar();
 
     public MainFrame() {
         super("Signal Site Planner");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(900, 700);
 
-        JButton openButton = new JButton("Open raster");
-        JButton runButton = new JButton("Run");
-        JButton exportButton = new JButton("Export");
         openButton.addActionListener(e -> openRaster());
         runButton.addActionListener(e -> runPlanning());
         exportButton.addActionListener(e -> exportResults());
@@ -55,8 +60,13 @@ public class MainFrame extends JFrame {
         controls.add(runButton);
         controls.add(exportButton);
 
+        planningProgress.setString("Loading... Calculating coverage");
+        planningProgress.setStringPainted(true);
+        planningProgress.setVisible(false);
+
         add(controls, BorderLayout.NORTH);
         add(mapPanel, BorderLayout.CENTER);
+        add(planningProgress, BorderLayout.SOUTH);
     }
 
     /** Lets the user pick an .asc file and loads it as the elevation layer. */
@@ -73,29 +83,73 @@ public class MainFrame extends JFrame {
         }
     }
 
-    /** Reads the parameters and runs the three processing steps. */
+    /** Reads the parameters and runs the planning calculations in the background. */
     private void runPlanning() {
         if (elevation == null) {
             JOptionPane.showMessageDialog(this, "Open a raster first.");
             return;
         }
-        int k = Integer.parseInt(kField.getText());
-        double antennaHeight = Double.parseDouble(antennaField.getText());
-        double radius = Double.parseDouble(radiusField.getText());
-
-        SitePlanner planner = new SitePlanner(antennaHeight, radius);
-        List<Station> candidates = planner.findCandidates(elevation);
-        for (Station s : candidates) {
-            planner.computeCoverage(s, elevation);
+        int k;
+        double antennaHeight;
+        double radius;
+        try {
+            k = Integer.parseInt(kField.getText());
+            antennaHeight = Double.parseDouble(antennaField.getText());
+            radius = Double.parseDouble(radiusField.getText());
+        } catch (NumberFormatException ex) {
+            JOptionPane.showMessageDialog(this, "Enter a whole number for K and numbers for antenna height and radius.");
+            return;
         }
-        selected = planner.selectBest(candidates, k);
 
-        coverage = planner.coverageMap(selected, elevation);
-        mapPanel.showLayer(coverage);
-        mapPanel.showStations(selected);
+        Layer input = elevation;
+        record PlanningResult(List<Station> stations, Layer coverage, double coveredPercent) {}
 
-        double percent = planner.coveredPercent(selected, elevation);
-        JOptionPane.showMessageDialog(this, String.format("Area covered: %.1f %%", percent));
+        SwingWorker<PlanningResult, Void> worker = new SwingWorker<>() {
+            @Override
+            protected PlanningResult doInBackground() {
+                SitePlanner planner = new SitePlanner(antennaHeight, radius);
+                List<Station> candidates = planner.findCandidates(input);
+                for (Station station : candidates) {
+                    planner.computeCoverage(station, input);
+                }
+                List<Station> stations = planner.selectBest(candidates, k);
+                Layer coverageMap = planner.coverageMap(stations, input);
+                double coveredPercent = planner.coveredPercent(stations, input);
+                return new PlanningResult(stations, coverageMap, coveredPercent);
+            }
+
+            @Override
+            protected void done() {
+                setPlanningInProgress(false);
+                try {
+                    PlanningResult result = get();
+                    selected = result.stations();
+                    coverage = result.coverage();
+                    mapPanel.showLayer(coverage);
+                    mapPanel.showStations(selected);
+                    JOptionPane.showMessageDialog(MainFrame.this,
+                            String.format(Locale.ROOT, "Area covered: %.1f %%", result.coveredPercent()));
+                } catch (ExecutionException ex) {
+                    JOptionPane.showMessageDialog(MainFrame.this, "Planning failed: " + ex.getCause(),
+                            "Planning failed", JOptionPane.ERROR_MESSAGE);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    JOptionPane.showMessageDialog(MainFrame.this, "Could not retrieve the planning result.",
+                            "Planning interrupted", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        };
+
+        setPlanningInProgress(true);
+        worker.execute();
+    }
+
+    private void setPlanningInProgress(boolean inProgress) {
+        openButton.setEnabled(!inProgress);
+        runButton.setEnabled(!inProgress);
+        exportButton.setEnabled(!inProgress);
+        planningProgress.setIndeterminate(inProgress);
+        planningProgress.setVisible(inProgress);
     }
 
     /** Writes the selected stations to CSV and the coverage map to ASCII Grid. */
