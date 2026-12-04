@@ -50,7 +50,7 @@ class GeneratorPanelTest {
         assertNotNull(displayed, "Background generation should populate the raster view");
         assertSame(displayed, project.getLayer("city"));
         assertTrue(project.getLayers().containsKey("city"));
-        assertEquals(42, project.getCityParams().orElseThrow().seed());
+        assertEquals(1, project.getCityParams().orElseThrow().seed());
         assertEquals(500, displayed.nCols);
         assertEquals(500, displayed.nRows);
     }

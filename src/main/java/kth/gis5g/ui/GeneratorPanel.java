@@ -78,7 +78,7 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     private final JTextField maxHeightField = field("60", "maxHeight",
             "Maximum building height, in metres.");
 
-    private final JTextField seedField = field("42", "seed",
+    private final JTextField seedField = field("1", "seed",
             "Random seed. Reusing the same seed reproduces the city.");
     private final JButton generateButton = new JButton("Generate");
     private final JButton resetButton = new JButton("Reset");
@@ -301,7 +301,7 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
 
     private void resetSettings() {
         applySettings(defaultParams());
-        seedField.setText("42");
+        seedField.setText("1");
     }
 
     private void generateCity() {
