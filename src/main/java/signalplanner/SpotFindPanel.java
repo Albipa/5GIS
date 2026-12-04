@@ -5,13 +5,16 @@ import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
+import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
@@ -23,6 +26,7 @@ import javax.swing.JProgressBar;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.SwingWorker;
+import javax.swing.filechooser.FileNameExtensionFilter;
 
 import kth.gis5g.generator.Raster;
 
@@ -39,6 +43,7 @@ public final class SpotFindPanel extends JPanel {
     private BufferedImage coverageImage;
 
     private final MapPanel mapPanel = new MapPanel();
+    private JPanel mapView;
     private final JToggleButton elevationView = new JToggleButton("Elevation", true);
     private final JToggleButton coverageView = new JToggleButton("Coverage");
     private final JLabel resultSummary = new JLabel();
@@ -51,6 +56,7 @@ public final class SpotFindPanel extends JPanel {
     private final JButton useCityRasterButton = new JButton("Use city map");
     private final JButton runButton = new JButton("Run");
     private final JButton exportButton = new JButton("Export");
+    private final JButton saveImageButton = new JButton("Save Image...");
     private final JProgressBar planningProgress = new JProgressBar();
 
     public SpotFindPanel() {
@@ -62,6 +68,8 @@ public final class SpotFindPanel extends JPanel {
         useCityRasterButton.addActionListener(e -> useCityRaster());
         runButton.addActionListener(e -> runPlanning());
         exportButton.addActionListener(e -> exportResults());
+        saveImageButton.addActionListener(e -> chooseSaveImage());
+        saveImageButton.setEnabled(false);
 
         JPanel controls = new JPanel();
         controls.add(openButton);
@@ -80,13 +88,15 @@ public final class SpotFindPanel extends JPanel {
         controls.add(radiusField);
         controls.add(runButton);
         controls.add(exportButton);
+        controls.add(saveImageButton);
 
         planningProgress.setString("Loading... Calculating coverage");
         planningProgress.setStringPainted(true);
         planningProgress.setVisible(false);
 
         add(controls, BorderLayout.NORTH);
-        add(createMapView(), BorderLayout.CENTER);
+        mapView = createMapView();
+        add(mapView, BorderLayout.CENTER);
         add(planningProgress, BorderLayout.SOUTH);
     }
 
@@ -161,6 +171,7 @@ public final class SpotFindPanel extends JPanel {
     private void setElevation(Layer input, boolean fromCity) {
         elevationImage = MapPanel.renderElevation(input);
         elevation = input;
+        saveImageButton.setEnabled(elevationImage != null);
         usingCityRaster = fromCity;
         coverage = null;
         coverageImage = null;
@@ -265,6 +276,58 @@ public final class SpotFindPanel extends JPanel {
         planningProgress.setIndeterminate(inProgress);
         planningProgress.setVisible(inProgress);
         updateCityRasterButton();
+    }
+
+    private void chooseSaveImage() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Save SpotFind Map Image");
+        chooser.setFileFilter(new FileNameExtensionFilter("PNG image (*.png)", "png"));
+        chooser.setAcceptAllFileFilterUsed(false);
+        chooser.setSelectedFile(new File("spotfind.png"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        try {
+            saveMapImage(chooser.getSelectedFile().toPath());
+        } catch (IOException | IllegalArgumentException | IllegalStateException | SecurityException ex) {
+            JOptionPane.showMessageDialog(this, "Image save failed: " + ex.getMessage(),
+                    "Image save failed", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    void saveMapImage(Path selectedPath) throws IOException {
+        if (elevationImage == null) {
+            throw new IllegalStateException("Open a raster or generate a city before saving an image.");
+        }
+        if (mapView.getWidth() <= 0 || mapView.getHeight() <= 0) {
+            throw new IllegalStateException("The SpotFind map has no drawable size.");
+        }
+
+        Path outputPath = pngPath(selectedPath);
+        BufferedImage image = new BufferedImage(mapView.getWidth(), mapView.getHeight(),
+                BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            mapView.printAll(graphics);
+        } finally {
+            graphics.dispose();
+        }
+        if (!ImageIO.write(image, "png", outputPath.toFile())) {
+            throw new IOException("No PNG image writer is available");
+        }
+    }
+
+    private static Path pngPath(Path selectedPath) {
+        if (selectedPath == null || selectedPath.getFileName() == null) {
+            throw new IllegalArgumentException("An image file name must be selected");
+        }
+        Path absolutePath = selectedPath.toAbsolutePath().normalize();
+        String fileName = absolutePath.getFileName().toString();
+        if (!fileName.toLowerCase(Locale.ROOT).endsWith(".png")) {
+            fileName += ".png";
+        }
+        return absolutePath.resolveSibling(fileName);
     }
 
     /** Writes the selected stations to CSV and the coverage map to ASCII Grid. */

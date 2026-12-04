@@ -11,6 +11,8 @@ import java.util.List;
 import javax.swing.BorderFactory;
 import javax.swing.JPanel;
 
+import kth.gis5g.view.ColorRamp;
+
 /** Draws a raster layer and the station locations on top of it. */
 public class MapPanel extends JPanel {
 
@@ -40,36 +42,15 @@ public class MapPanel extends JPanel {
             return null;
         }
 
-        double noData = layer.getNoData();
-        double min = Double.POSITIVE_INFINITY;
-        double max = Double.NEGATIVE_INFINITY;
+        se.kth.ag2411.mapalgebra.Layer raster = new se.kth.ag2411.mapalgebra.Layer(
+                layer.getName(), rows, cols,
+                new double[]{0, 0}, layer.getCellSize(), layer.getNoData());
         for (int row = 0; row < rows; row++) {
             for (int col = 0; col < cols; col++) {
-                double value = layer.getValue(row, col);
-                if (value != noData && Double.isFinite(value)) {
-                    min = Math.min(min, value);
-                    max = Math.max(max, value);
-                }
+                raster.values[row][col] = layer.getValue(row, col);
             }
         }
-
-        BufferedImage image = new BufferedImage(cols, rows, BufferedImage.TYPE_INT_ARGB);
-        WritableRaster raster = image.getRaster();
-        int[] pixels = new int[cols];
-        double range = max - min;
-        for (int row = 0; row < rows; row++) {
-            for (int col = 0; col < cols; col++) {
-                double value = layer.getValue(row, col);
-                if (value == noData || !Double.isFinite(value)) {
-                    pixels[col] = 0;
-                } else {
-                    int gray = range == 0 ? 128 : (int) (255 * ((max - value) / range));
-                    pixels[col] = 0xFF000000 | (gray << 16) | (gray << 8) | gray;
-                }
-            }
-            raster.setDataElements(0, row, cols, 1, pixels);
-        }
-        return image;
+        return ColorRamp.forRaster(raster).render(raster);
     }
 
     static BufferedImage renderCoverage(BufferedImage elevationImage, Layer coverage) {
