@@ -16,7 +16,6 @@ import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
-import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -25,8 +24,9 @@ import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.SwingWorker;
 
-/** Main window: open raster, set parameters, run planning, export results. */
-public class MainFrame extends JFrame {
+/** SpotFind workspace for loading rasters, planning sites and exporting results. */
+public final class SpotFindPanel extends JPanel {
+    private static final long serialVersionUID = 1L;
 
     private Layer elevation;
     private Layer coverage;
@@ -40,18 +40,16 @@ public class MainFrame extends JFrame {
     private final JLabel resultSummary = new JLabel();
     private final CardLayout legendLayout = new CardLayout();
     private final JPanel mapLegend = new JPanel(legendLayout);
-    private JTextField kField = new JTextField("5", 4);
-    private JTextField antennaField = new JTextField("10", 4);
-    private JTextField radiusField = new JTextField("50", 4);
+    private final JTextField kField = new JTextField("5", 4);
+    private final JTextField antennaField = new JTextField("10", 4);
+    private final JTextField radiusField = new JTextField("50", 4);
     private final JButton openButton = new JButton("Open raster");
     private final JButton runButton = new JButton("Run");
     private final JButton exportButton = new JButton("Export");
     private final JProgressBar planningProgress = new JProgressBar();
 
-    public MainFrame() {
-        super("Signal Site Planner");
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(900, 700);
+    public SpotFindPanel() {
+        super(new BorderLayout());
 
         openButton.addActionListener(e -> openRaster());
         runButton.addActionListener(e -> runPlanning());
@@ -120,7 +118,8 @@ public class MainFrame extends JFrame {
     }
 
     private static JPanel legendItem(String text, Color color) {
-        JPanel swatch = new JPanel();
+        JLabel swatch = new JLabel();
+        swatch.setOpaque(true);
         swatch.setPreferredSize(new Dimension(13, 13));
         swatch.setBackground(color);
         swatch.setBorder(BorderFactory.createLineBorder(new Color(0x69727C)));
@@ -210,11 +209,11 @@ public class MainFrame extends JFrame {
                     coverageView.setSelected(true);
                     updateMapView();
                 } catch (ExecutionException ex) {
-                    JOptionPane.showMessageDialog(MainFrame.this, "Planning failed: " + ex.getCause(),
+                    JOptionPane.showMessageDialog(SpotFindPanel.this, "Planning failed: " + ex.getCause(),
                             "Planning failed", JOptionPane.ERROR_MESSAGE);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
-                    JOptionPane.showMessageDialog(MainFrame.this, "Could not retrieve the planning result.",
+                    JOptionPane.showMessageDialog(SpotFindPanel.this, "Could not retrieve the planning result.",
                             "Planning interrupted", JOptionPane.ERROR_MESSAGE);
                 }
             }
