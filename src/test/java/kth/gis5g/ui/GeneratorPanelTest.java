@@ -51,12 +51,12 @@ class GeneratorPanelTest {
         assertSame(displayed, project.getLayer("city"));
         assertTrue(project.getLayers().containsKey("city"));
         assertEquals(1, project.getCityParams().orElseThrow().seed());
-        assertEquals(50, displayed.nCols);
-        assertEquals(50, displayed.nRows);
+        assertEquals(150, displayed.nCols);
+        assertEquals(150, displayed.nRows);
         CityParams generatedParams = project.getCityParams().orElseThrow();
-        assertEquals(100, generatedParams.widthMetres());
-        assertEquals(100, generatedParams.heightMetres());
-        assertEquals(2, generatedParams.cellSize());
+        assertEquals(150, generatedParams.widthMetres());
+        assertEquals(150, generatedParams.heightMetres());
+        assertEquals(1, generatedParams.cellSize());
         assertEquals(2, generatedParams.streetWidth());
     }
 

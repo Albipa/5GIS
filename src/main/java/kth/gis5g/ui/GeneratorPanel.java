@@ -42,13 +42,13 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     private static final long serialVersionUID = 1L;
     private static final long LARGE_RASTER_CELLS = 4_000_000L;
 
-    private final JTextField widthField = field("100", "widthMetres",
+    private final JTextField widthField = field("150", "widthMetres",
             "Map width in metres. Use a positive number with a dot for decimals.");
-    private final JTextField heightField = field("100", "heightMetres",
+    private final JTextField heightField = field("150", "heightMetres",
             "Map height in metres. Use a positive number with a dot for decimals.");
-    private final JTextField cellSizeField = field("2", "cellSize",
+    private final JTextField cellSizeField = field("1", "cellSize",
             "Raster cell size in metres.");
-    private final JLabel dimensionsLabel = new JLabel("Raster: 50 x 50 cells");
+    private final JLabel dimensionsLabel = new JLabel("Raster: 150 x 150 cells");
     private final JLabel mapWarningLabel = new JLabel(" ");
 
     private final JTextField blockCountField = field("40", "numBlocks",
@@ -280,7 +280,7 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     }
 
     private static CityParams defaultParams() {
-        return cityParams(100, 100, 2, 40, 2, SeedStyle.JITTERED_GRID,
+        return cityParams(150, 150, 1, 40, 2, SeedStyle.JITTERED_GRID,
                 0.25, 0, 0.1, true, HeightMode.CITY_CENTER_FALLOFF,
                 6, 24, 2, 3, 60);
     }
