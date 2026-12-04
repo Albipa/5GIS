@@ -7,6 +7,8 @@ import java.io.FileWriter;
 import java.io.IOException;
 import java.util.StringTokenizer;
 
+import kth.gis5g.generator.Raster;
+
 /**
  * A raster layer read from / written to an ESRI ASCII Grid (.asc) file.
  * Used for the elevation input and for the coverage map output.
@@ -21,6 +23,21 @@ public class Layer {
     private double cellSize;
     private double noData;
     private double[][] values; // values[row][col], row 0 = top
+
+    /** Copies the in-memory city grid and its georeference for planning. */
+    Layer(Raster raster) {
+        this.name = "elevation";
+        this.nRows = raster.nRows;
+        this.nCols = raster.nCols;
+        this.xll = raster.origin[0];
+        this.yll = raster.origin[1];
+        this.cellSize = raster.resolution;
+        this.noData = raster.nullValue;
+        this.values = new double[nRows][];
+        for (int row = 0; row < nRows; row++) {
+            this.values[row] = raster.values[row].clone();
+        }
+    }
 
     /** Opens a raster from an ASCII Grid file. */
     public Layer(String name, String path) throws IOException {

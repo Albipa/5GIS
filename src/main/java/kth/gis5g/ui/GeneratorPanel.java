@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -85,6 +86,7 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     private final JLabel errorLabel = new JLabel(" ");
     private final List<JComponent> inputs = new ArrayList<>();
     private final BiConsumer<Integer, Integer> progressConsumer;
+    private final Consumer<Raster> cityGenerated;
 
     private Project project;
     private RasterView rasterView;
@@ -96,7 +98,12 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     }
 
     public GeneratorPanel(BiConsumer<Integer, Integer> progressConsumer) {
+        this(progressConsumer, raster -> { });
+    }
+
+    GeneratorPanel(BiConsumer<Integer, Integer> progressConsumer, Consumer<Raster> cityGenerated) {
         this.progressConsumer = Objects.requireNonNull(progressConsumer, "Progress consumer must not be null");
+        this.cityGenerated = Objects.requireNonNull(cityGenerated, "City callback must not be null");
         seedStyleBox.setSelectedItem(SeedStyle.JITTERED_GRID);
         heightModeBox.setSelectedItem(HeightMode.CITY_CENTER_FALLOFF);
         buildPanel();
@@ -348,6 +355,7 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
                     project.setCityParams(params);
                     rasterView.setRaster(generated);
                     rasterView.fitToView();
+                    cityGenerated.accept(generated);
                     errorLabel.setText(" ");
                     progressConsumer.accept(generated.nRows, generated.nRows);
                 } catch (InterruptedException exception) {

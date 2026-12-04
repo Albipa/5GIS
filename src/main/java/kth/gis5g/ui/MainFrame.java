@@ -17,8 +17,8 @@ import java.util.Locale;
 import java.util.prefs.Preferences;
 
 import javax.imageio.ImageIO;
-import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
+import javax.swing.JCheckBox;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
@@ -30,12 +30,14 @@ import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
+import javax.swing.JRadioButton;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.JScrollPane;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.JTextComponent;
 import javax.swing.border.TitledBorder;
@@ -46,6 +48,7 @@ import kth.gis5g.io.CityFileService.CityDocument;
 import kth.gis5g.project.Project;
 import kth.gis5g.view.RasterView;
 import se.kth.ag2411.mapalgebra.Layer;
+import signalplanner.SpotFindPanel;
 
 public final class MainFrame extends JFrame {
     private static final long serialVersionUID = 1L;
@@ -59,19 +62,24 @@ public final class MainFrame extends JFrame {
     private final Project project = new Project();
     private final RasterView rasterView = new RasterView();
     private final JTabbedPane toolTabs = new JTabbedPane(JTabbedPane.LEFT);
+    private final SpotFindPanel spotFindPanel = new SpotFindPanel();
+    private final JPanel statusBar = new JPanel(new BorderLayout(10, 0));
     private final JLabel statusLabel = new JLabel("Ready");
     private final JProgressBar progressBar = new JProgressBar(0, 100);
+    private final JMenuItem exportImageItem = new JMenuItem("Export Image...");
     private final JMenu recentFilesMenu = new JMenu("Recent Files");
     private final Preferences preferences = Preferences.userNodeForPackage(MainFrame.class);
     private final GeneratorPanel generatorPanel;
     private boolean darkTheme;
 
     public MainFrame() {
-        super("5GIS City Generator");
+        super("5GIS");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 
-        generatorPanel = new GeneratorPanel(this::updateProgress);
+        generatorPanel = new GeneratorPanel(this::updateProgress, spotFindPanel::setCityRaster);
+        toolTabs.addChangeListener(event -> updateToolView());
         addToolPanel(generatorPanel);
+        toolTabs.addTab("SpotFind", spotFindPanel);
         configureRasterView();
         configureWindow();
         setJMenuBar(createMenuBar());
@@ -86,6 +94,10 @@ public final class MainFrame extends JFrame {
         return rasterView;
     }
 
+    public void selectSpotFind() {
+        toolTabs.setSelectedComponent(spotFindPanel);
+    }
+
     public void addToolPanel(ToolPanel toolPanel) {
         if (toolPanel == null) {
             throw new IllegalArgumentException("Tool panel must not be null");
@@ -96,18 +108,35 @@ public final class MainFrame extends JFrame {
             throw new IllegalArgumentException("Tool panel must have a name and component");
         }
         toolPanel.bind(project, rasterView);
-        toolTabs.addTab(name, component);
+        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, component, null);
+        splitPane.setDividerLocation(280);
+        splitPane.setContinuousLayout(true);
+        toolTabs.addTab(name, splitPane);
+    }
+
+    private void updateToolView() {
+        Component selected = toolTabs.getSelectedComponent();
+        if (selected instanceof JSplitPane splitPane && splitPane.getRightComponent() != rasterView) {
+            int dividerLocation = splitPane.getDividerLocation();
+            splitPane.setRightComponent(rasterView);
+            splitPane.setDividerLocation(dividerLocation);
+        }
+        boolean usesCityView = selected instanceof JSplitPane;
+        statusBar.setVisible(usesCityView);
+        exportImageItem.setEnabled(usesCityView);
+        updateTabColors();
+    }
+
+    private void updateTabColors() {
+        // The native look and feel draws its own selected-tab background.
+        for (int index = 0; index < toolTabs.getTabCount(); index++) {
+            Color foreground = darkTheme && index != toolTabs.getSelectedIndex()
+                    ? DARK_FOREGROUND : UIManager.getColor("TabbedPane.foreground");
+            toolTabs.setForegroundAt(index, foreground);
+        }
     }
 
     private void configureWindow() {
-        JPanel workArea = new JPanel(new BorderLayout());
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, toolTabs, rasterView);
-        splitPane.setResizeWeight(0);
-        splitPane.setDividerLocation(390);
-        splitPane.setContinuousLayout(true);
-        workArea.add(splitPane, BorderLayout.CENTER);
-
-        JPanel statusBar = new JPanel(new BorderLayout(10, 0));
         statusBar.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
         progressBar.setStringPainted(true);
         progressBar.setString("Idle");
@@ -116,7 +145,7 @@ public final class MainFrame extends JFrame {
         statusBar.add(progressBar, BorderLayout.EAST);
 
         setLayout(new BorderLayout());
-        add(workArea, BorderLayout.CENTER);
+        add(toolTabs, BorderLayout.CENTER);
         add(statusBar, BorderLayout.SOUTH);
         setMinimumSize(new Dimension(1000, 700));
         setSize(1360, 900);
@@ -144,7 +173,6 @@ public final class MainFrame extends JFrame {
         saveCityItem.addActionListener(event -> chooseSaveCity());
         JMenuItem openCityItem = new JMenuItem("Open City...");
         openCityItem.addActionListener(event -> chooseOpenCity());
-        JMenuItem exportImageItem = new JMenuItem("Export Image...");
         exportImageItem.addActionListener(event -> chooseExportImage());
         JMenuItem exitItem = new JMenuItem("Exit");
         exitItem.addActionListener(event -> dispose());
@@ -165,7 +193,7 @@ public final class MainFrame extends JFrame {
         JMenu helpMenu = new JMenu("Help");
         JMenuItem aboutItem = new JMenuItem("About");
         aboutItem.addActionListener(event -> JOptionPane.showMessageDialog(this,
-                "5GIS City Generator\nGenerate and inspect raster-based city layouts.",
+                "5GIS\nGenerate raster-based cities and plan signal coverage with SpotFind.",
                 "About 5GIS", JOptionPane.INFORMATION_MESSAGE));
         helpMenu.add(aboutItem);
 
@@ -227,6 +255,7 @@ public final class MainFrame extends JFrame {
             }
             rasterView.setRaster(raster);
             rasterView.fitToView();
+            spotFindPanel.setCityRaster(raster);
             Path openedPath = CityFileService.asciiPath(selectedPath);
             statusLabel.setText(document.cityParams() == null
                     ? "Opened " + openedPath.getFileName() + " (generation parameters unavailable)"
@@ -363,6 +392,7 @@ public final class MainFrame extends JFrame {
         SwingUtilities.updateComponentTreeUI(this);
         styleComponent(getContentPane(), dark);
         styleComponent(getJMenuBar(), dark);
+        updateTabColors();
         rasterView.setBackground(dark ? DARK_BACKGROUND : new Color(232, 232, 232));
         rasterView.setForeground(dark ? DARK_FOREGROUND : Color.DARK_GRAY);
         generatorPanel.setDarkTheme(dark);
@@ -388,7 +418,8 @@ public final class MainFrame extends JFrame {
             textComponent.setSelectionColor(dark ? new Color(65, 105, 150)
                     : javax.swing.UIManager.getColor("TextField.selectionBackground"));
         }
-        if (component instanceof JTextComponent || component instanceof AbstractButton
+        if (component instanceof JTextComponent || component instanceof JCheckBox
+                || component instanceof JRadioButton
                 || component instanceof JLabel || component instanceof JProgressBar
                 || component instanceof JTabbedPane || component instanceof JMenuBar
                 || component instanceof JMenu || component instanceof JMenuItem) {
@@ -396,7 +427,7 @@ public final class MainFrame extends JFrame {
                     component instanceof JLabel ? "Label.foreground" : "Button.foreground"));
         }
         if (component instanceof JTextField || component instanceof javax.swing.JComboBox<?>
-                || component instanceof javax.swing.JCheckBox) {
+                || component instanceof JCheckBox) {
             component.setBackground(dark ? DARK_INPUT : javax.swing.UIManager.getColor(
                     component instanceof JTextField ? "TextField.background" : "ComboBox.background"));
         }

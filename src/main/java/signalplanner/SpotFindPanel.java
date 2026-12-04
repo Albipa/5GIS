@@ -16,7 +16,6 @@ import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
-import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -25,10 +24,15 @@ import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.SwingWorker;
 
-/** Main window: open raster, set parameters, run planning, export results. */
-public class MainFrame extends JFrame {
+import kth.gis5g.generator.Raster;
+
+/** SpotFind workspace for loading rasters, planning sites and exporting results. */
+public final class SpotFindPanel extends JPanel {
+    private static final long serialVersionUID = 1L;
 
     private Layer elevation;
+    private Raster cityRaster;
+    private boolean usingCityRaster = true;
     private Layer coverage;
     private List<Station> selected = List.of();
     private BufferedImage elevationImage;
@@ -40,25 +44,28 @@ public class MainFrame extends JFrame {
     private final JLabel resultSummary = new JLabel();
     private final CardLayout legendLayout = new CardLayout();
     private final JPanel mapLegend = new JPanel(legendLayout);
-    private JTextField kField = new JTextField("5", 4);
-    private JTextField antennaField = new JTextField("10", 4);
-    private JTextField radiusField = new JTextField("50", 4);
+    private final JTextField kField = new JTextField("5", 4);
+    private final JTextField antennaField = new JTextField("10", 4);
+    private final JTextField radiusField = new JTextField("50", 4);
     private final JButton openButton = new JButton("Open raster");
+    private final JButton useCityRasterButton = new JButton("Use city map");
     private final JButton runButton = new JButton("Run");
     private final JButton exportButton = new JButton("Export");
     private final JProgressBar planningProgress = new JProgressBar();
 
-    public MainFrame() {
-        super("Signal Site Planner");
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(900, 700);
+    public SpotFindPanel() {
+        super(new BorderLayout());
 
         openButton.addActionListener(e -> openRaster());
+        useCityRasterButton.setEnabled(false);
+        useCityRasterButton.setToolTipText("Use the latest city map from City Generator.");
+        useCityRasterButton.addActionListener(e -> useCityRaster());
         runButton.addActionListener(e -> runPlanning());
         exportButton.addActionListener(e -> exportResults());
 
         JPanel controls = new JPanel();
         controls.add(openButton);
+        controls.add(useCityRasterButton);
         JLabel kLabel = new JLabel("K");
         kLabel.setLabelFor(kField);
         controls.add(kLabel);
@@ -120,7 +127,8 @@ public class MainFrame extends JFrame {
     }
 
     private static JPanel legendItem(String text, Color color) {
-        JPanel swatch = new JPanel();
+        JLabel swatch = new JLabel();
+        swatch.setOpaque(true);
         swatch.setPreferredSize(new Dimension(13, 13));
         swatch.setBackground(color);
         swatch.setBorder(BorderFactory.createLineBorder(new Color(0x69727C)));
@@ -137,21 +145,44 @@ public class MainFrame extends JFrame {
         legendLayout.show(mapLegend, showCoverage ? "Coverage" : "Elevation");
     }
 
+    public void setCityRaster(Raster raster) {
+        cityRaster = raster;
+        if (usingCityRaster) {
+            useCityRaster();
+        } else {
+            updateCityRasterButton();
+        }
+    }
+
+    private void useCityRaster() {
+        setElevation(new Layer(cityRaster), true);
+    }
+
+    private void setElevation(Layer input, boolean fromCity) {
+        elevationImage = MapPanel.renderElevation(input);
+        elevation = input;
+        usingCityRaster = fromCity;
+        coverage = null;
+        coverageImage = null;
+        selected = List.of();
+        resultSummary.setText("");
+        elevationView.setSelected(true);
+        coverageView.setEnabled(false);
+        mapLegend.setVisible(true);
+        updateMapView();
+        updateCityRasterButton();
+    }
+
+    private void updateCityRasterButton() {
+        useCityRasterButton.setEnabled(cityRaster != null && !usingCityRaster && !planningProgress.isVisible());
+    }
+
     /** Lets the user pick an .asc file and loads it as the elevation layer. */
     private void openRaster() {
         JFileChooser chooser = new JFileChooser();
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             try {
-                elevation = new Layer("elevation", chooser.getSelectedFile().getPath());
-                elevationImage = MapPanel.renderElevation(elevation);
-                coverage = null;
-                coverageImage = null;
-                selected = List.of();
-                resultSummary.setText("");
-                elevationView.setSelected(true);
-                coverageView.setEnabled(false);
-                mapLegend.setVisible(true);
-                updateMapView();
+                setElevation(new Layer("elevation", chooser.getSelectedFile().getPath()), false);
             } catch (IOException ex) {
                 JOptionPane.showMessageDialog(this, "Could not read raster: " + ex.getMessage());
             }
@@ -161,7 +192,7 @@ public class MainFrame extends JFrame {
     /** Reads the parameters and runs the planning calculations in the background. */
     private void runPlanning() {
         if (elevation == null) {
-            JOptionPane.showMessageDialog(this, "Open a raster first.");
+            JOptionPane.showMessageDialog(this, "Generate a city or open a raster first.");
             return;
         }
         int k;
@@ -199,6 +230,9 @@ public class MainFrame extends JFrame {
             @Override
             protected void done() {
                 setPlanningInProgress(false);
+                if (elevation != input) {
+                    return;
+                }
                 try {
                     PlanningResult result = get();
                     selected = result.stations();
@@ -210,11 +244,11 @@ public class MainFrame extends JFrame {
                     coverageView.setSelected(true);
                     updateMapView();
                 } catch (ExecutionException ex) {
-                    JOptionPane.showMessageDialog(MainFrame.this, "Planning failed: " + ex.getCause(),
+                    JOptionPane.showMessageDialog(SpotFindPanel.this, "Planning failed: " + ex.getCause(),
                             "Planning failed", JOptionPane.ERROR_MESSAGE);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
-                    JOptionPane.showMessageDialog(MainFrame.this, "Could not retrieve the planning result.",
+                    JOptionPane.showMessageDialog(SpotFindPanel.this, "Could not retrieve the planning result.",
                             "Planning interrupted", JOptionPane.ERROR_MESSAGE);
                 }
             }
@@ -230,6 +264,7 @@ public class MainFrame extends JFrame {
         exportButton.setEnabled(!inProgress);
         planningProgress.setIndeterminate(inProgress);
         planningProgress.setVisible(inProgress);
+        updateCityRasterButton();
     }
 
     /** Writes the selected stations to CSV and the coverage map to ASCII Grid. */
