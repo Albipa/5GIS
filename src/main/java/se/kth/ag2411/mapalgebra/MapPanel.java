@@ -22,6 +22,11 @@ public class MapPanel extends JPanel {
 	@Override
 	protected void paintComponent(Graphics g) {
 		super.paintComponent(g);
+		drawMap(g);
+	}
+
+	// MODIFIED (generator project): Let specialized raster views reuse this panel's paint lifecycle.
+	protected void drawMap(Graphics g) {
 		g.drawImage(image,  0,  0,  image.getWidth()*scale, image.getHeight()*scale, this);
 	}
 	
