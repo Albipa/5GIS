@@ -24,11 +24,15 @@ import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.SwingWorker;
 
+import kth.gis5g.generator.Raster;
+
 /** SpotFind workspace for loading rasters, planning sites and exporting results. */
 public final class SpotFindPanel extends JPanel {
     private static final long serialVersionUID = 1L;
 
     private Layer elevation;
+    private Raster cityRaster;
+    private boolean usingCityRaster = true;
     private Layer coverage;
     private List<Station> selected = List.of();
     private BufferedImage elevationImage;
@@ -44,6 +48,7 @@ public final class SpotFindPanel extends JPanel {
     private final JTextField antennaField = new JTextField("10", 4);
     private final JTextField radiusField = new JTextField("50", 4);
     private final JButton openButton = new JButton("Open raster");
+    private final JButton useCityRasterButton = new JButton("Use city map");
     private final JButton runButton = new JButton("Run");
     private final JButton exportButton = new JButton("Export");
     private final JProgressBar planningProgress = new JProgressBar();
@@ -52,11 +57,15 @@ public final class SpotFindPanel extends JPanel {
         super(new BorderLayout());
 
         openButton.addActionListener(e -> openRaster());
+        useCityRasterButton.setEnabled(false);
+        useCityRasterButton.setToolTipText("Use the latest city map from City Generator.");
+        useCityRasterButton.addActionListener(e -> useCityRaster());
         runButton.addActionListener(e -> runPlanning());
         exportButton.addActionListener(e -> exportResults());
 
         JPanel controls = new JPanel();
         controls.add(openButton);
+        controls.add(useCityRasterButton);
         JLabel kLabel = new JLabel("K");
         kLabel.setLabelFor(kField);
         controls.add(kLabel);
@@ -136,21 +145,44 @@ public final class SpotFindPanel extends JPanel {
         legendLayout.show(mapLegend, showCoverage ? "Coverage" : "Elevation");
     }
 
+    public void setCityRaster(Raster raster) {
+        cityRaster = raster;
+        if (usingCityRaster) {
+            useCityRaster();
+        } else {
+            updateCityRasterButton();
+        }
+    }
+
+    private void useCityRaster() {
+        setElevation(new Layer(cityRaster), true);
+    }
+
+    private void setElevation(Layer input, boolean fromCity) {
+        elevationImage = MapPanel.renderElevation(input);
+        elevation = input;
+        usingCityRaster = fromCity;
+        coverage = null;
+        coverageImage = null;
+        selected = List.of();
+        resultSummary.setText("");
+        elevationView.setSelected(true);
+        coverageView.setEnabled(false);
+        mapLegend.setVisible(true);
+        updateMapView();
+        updateCityRasterButton();
+    }
+
+    private void updateCityRasterButton() {
+        useCityRasterButton.setEnabled(cityRaster != null && !usingCityRaster && !planningProgress.isVisible());
+    }
+
     /** Lets the user pick an .asc file and loads it as the elevation layer. */
     private void openRaster() {
         JFileChooser chooser = new JFileChooser();
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             try {
-                elevation = new Layer("elevation", chooser.getSelectedFile().getPath());
-                elevationImage = MapPanel.renderElevation(elevation);
-                coverage = null;
-                coverageImage = null;
-                selected = List.of();
-                resultSummary.setText("");
-                elevationView.setSelected(true);
-                coverageView.setEnabled(false);
-                mapLegend.setVisible(true);
-                updateMapView();
+                setElevation(new Layer("elevation", chooser.getSelectedFile().getPath()), false);
             } catch (IOException ex) {
                 JOptionPane.showMessageDialog(this, "Could not read raster: " + ex.getMessage());
             }
@@ -160,7 +192,7 @@ public final class SpotFindPanel extends JPanel {
     /** Reads the parameters and runs the planning calculations in the background. */
     private void runPlanning() {
         if (elevation == null) {
-            JOptionPane.showMessageDialog(this, "Open a raster first.");
+            JOptionPane.showMessageDialog(this, "Generate a city or open a raster first.");
             return;
         }
         int k;
@@ -198,6 +230,9 @@ public final class SpotFindPanel extends JPanel {
             @Override
             protected void done() {
                 setPlanningInProgress(false);
+                if (elevation != input) {
+                    return;
+                }
                 try {
                     PlanningResult result = get();
                     selected = result.stations();
@@ -229,6 +264,7 @@ public final class SpotFindPanel extends JPanel {
         exportButton.setEnabled(!inProgress);
         planningProgress.setIndeterminate(inProgress);
         planningProgress.setVisible(inProgress);
+        updateCityRasterButton();
     }
 
     /** Writes the selected stations to CSV and the coverage map to ASCII Grid. */

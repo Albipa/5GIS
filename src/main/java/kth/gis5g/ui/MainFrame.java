@@ -76,7 +76,7 @@ public final class MainFrame extends JFrame {
         super("5GIS");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 
-        generatorPanel = new GeneratorPanel(this::updateProgress);
+        generatorPanel = new GeneratorPanel(this::updateProgress, spotFindPanel::setCityRaster);
         toolTabs.addChangeListener(event -> updateToolView());
         addToolPanel(generatorPanel);
         toolTabs.addTab("SpotFind", spotFindPanel);
@@ -255,6 +255,7 @@ public final class MainFrame extends JFrame {
             }
             rasterView.setRaster(raster);
             rasterView.fitToView();
+            spotFindPanel.setCityRaster(raster);
             Path openedPath = CityFileService.asciiPath(selectedPath);
             statusLabel.setText(document.cityParams() == null
                     ? "Opened " + openedPath.getFileName() + " (generation parameters unavailable)"
