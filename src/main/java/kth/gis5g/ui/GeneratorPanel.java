@@ -42,13 +42,13 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     private static final long serialVersionUID = 1L;
     private static final long LARGE_RASTER_CELLS = 4_000_000L;
 
-    private final JTextField widthField = field("500", "widthMetres",
+    private final JTextField widthField = field("100", "widthMetres",
             "Map width in metres. Use a positive number with a dot for decimals.");
-    private final JTextField heightField = field("500", "heightMetres",
+    private final JTextField heightField = field("100", "heightMetres",
             "Map height in metres. Use a positive number with a dot for decimals.");
-    private final JTextField cellSizeField = field("1", "cellSize",
+    private final JTextField cellSizeField = field("2", "cellSize",
             "Raster cell size in metres.");
-    private final JLabel dimensionsLabel = new JLabel("Raster: 500 x 500 cells");
+    private final JLabel dimensionsLabel = new JLabel("Raster: 50 x 50 cells");
     private final JLabel mapWarningLabel = new JLabel(" ");
 
     private final JTextField blockCountField = field("40", "numBlocks",
@@ -62,9 +62,9 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
             "Fraction of blocks left as open ground (0 to 1).");
     private final JCheckBox borderStreetBox = new JCheckBox("Street along map edge", true);
 
-    private final JTextField streetWidthField = field("6", "streetWidth",
+    private final JTextField streetWidthField = field("2", "streetWidth",
             "Street width in metres.");
-    private final JLabel streetCellsLabel = new JLabel("Street width: 6.00 cells");
+    private final JLabel streetCellsLabel = new JLabel("Street width: 1.00 cells");
     private final JLabel streetWarningLabel = new JLabel(" ");
 
     private final JComboBox<HeightMode> heightModeBox = new JComboBox<>(HeightMode.values());
@@ -280,7 +280,7 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     }
 
     private static CityParams defaultParams() {
-        return cityParams(500, 500, 1, 40, 6, SeedStyle.JITTERED_GRID,
+        return cityParams(100, 100, 2, 40, 2, SeedStyle.JITTERED_GRID,
                 0.25, 0, 0.1, true, HeightMode.CITY_CENTER_FALLOFF,
                 6, 24, 2, 3, 60);
     }
