@@ -15,6 +15,7 @@ import java.util.concurrent.ExecutionException;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -29,6 +30,8 @@ import kth.gis5g.generator.Raster;
 /** SpotFind workspace for loading rasters, planning sites and exporting results. */
 public final class SpotFindPanel extends JPanel {
     private static final long serialVersionUID = 1L;
+    private static final String FIXED_STATION_COUNT = "Fixed station count";
+    private static final String TARGET_COVERAGE = "Target coverage";
 
     private Layer elevation;
     private Raster cityRaster;
@@ -44,7 +47,9 @@ public final class SpotFindPanel extends JPanel {
     private final JLabel resultSummary = new JLabel();
     private final CardLayout legendLayout = new CardLayout();
     private final JPanel mapLegend = new JPanel(legendLayout);
+    private final JComboBox<String> planningMode = new JComboBox<>(new String[]{FIXED_STATION_COUNT, TARGET_COVERAGE});
     private final JTextField kField = new JTextField("5", 4);
+    private final JTextField targetField = new JTextField("80", 4);
     private final JTextField antennaField = new JTextField("10", 4);
     private final JTextField radiusField = new JTextField("50", 4);
     private final JButton openButton = new JButton("Open raster");
@@ -66,10 +71,16 @@ public final class SpotFindPanel extends JPanel {
         JPanel controls = new JPanel();
         controls.add(openButton);
         controls.add(useCityRasterButton);
-        JLabel kLabel = new JLabel("K");
-        kLabel.setLabelFor(kField);
-        controls.add(kLabel);
-        controls.add(kField);
+        JLabel modeLabel = new JLabel("Mode");
+        modeLabel.setLabelFor(planningMode);
+        controls.add(modeLabel);
+        controls.add(planningMode);
+        CardLayout inputLayout = new CardLayout();
+        JPanel modeInput = new JPanel(inputLayout);
+        modeInput.add(labeledInput("K", kField), FIXED_STATION_COUNT);
+        modeInput.add(labeledInput("Target (%)", targetField), TARGET_COVERAGE);
+        planningMode.addActionListener(e -> inputLayout.show(modeInput, (String) planningMode.getSelectedItem()));
+        controls.add(modeInput);
         JLabel antennaLabel = new JLabel("Antenna height (m)");
         antennaLabel.setLabelFor(antennaField);
         controls.add(antennaLabel);
@@ -88,6 +99,15 @@ public final class SpotFindPanel extends JPanel {
         add(controls, BorderLayout.NORTH);
         add(createMapView(), BorderLayout.CENTER);
         add(planningProgress, BorderLayout.SOUTH);
+    }
+
+    private static JPanel labeledInput(String text, JTextField field) {
+        JPanel input = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));
+        JLabel label = new JLabel(text);
+        label.setLabelFor(field);
+        input.add(label);
+        input.add(field);
+        return input;
     }
 
     private JPanel createMapView() {
@@ -195,22 +215,31 @@ public final class SpotFindPanel extends JPanel {
             JOptionPane.showMessageDialog(this, "Generate a city or open a raster first.");
             return;
         }
+        boolean targetMode = TARGET_COVERAGE.equals(planningMode.getSelectedItem());
         int k;
+        double targetPercent;
         double antennaHeight;
         double radius;
         try {
-            k = Integer.parseInt(kField.getText());
+            k = targetMode ? 0 : Integer.parseInt(kField.getText());
+            targetPercent = targetMode ? Double.parseDouble(targetField.getText()) : 0;
             antennaHeight = Double.parseDouble(antennaField.getText());
             radius = Double.parseDouble(radiusField.getText());
         } catch (NumberFormatException ex) {
-            JOptionPane.showMessageDialog(this, "Enter a whole number for K and numbers for antenna height and radius.");
+            String message = targetMode
+                    ? "Enter numbers for target coverage, antenna height and radius."
+                    : "Enter a whole number for K and numbers for antenna height and radius.";
+            JOptionPane.showMessageDialog(this, message);
+            return;
+        }
+        if (targetMode && !(targetPercent > 0 && targetPercent <= 100)) {
+            JOptionPane.showMessageDialog(this, "Target coverage must be greater than 0% and at most 100%.");
             return;
         }
 
         Layer input = elevation;
         BufferedImage inputImage = elevationImage;
-        record PlanningResult(List<Station> stations, Layer coverage, double coveredPercent,
-                              BufferedImage coverageImage) {}
+        record PlanningResult(List<Station> stations, Layer coverage, BufferedImage coverageImage, String summary) {}
 
         SwingWorker<PlanningResult, Void> worker = new SwingWorker<>() {
             @Override
@@ -220,11 +249,20 @@ public final class SpotFindPanel extends JPanel {
                 for (Station station : candidates) {
                     planner.computeCoverage(station, input);
                 }
-                List<Station> stations = planner.selectBest(candidates, k);
+                List<Station> stations;
+                String summary;
+                if (targetMode) {
+                    SitePlanner.TargetPlan plan = planner.selectForCoverage(candidates, input, targetPercent);
+                    stations = plan.stations();
+                    summary = formatTargetSummary(plan, targetPercent);
+                } else {
+                    stations = planner.selectBest(candidates, k);
+                    summary = String.format(Locale.ROOT, "Coverage %.1f%%   |   Stations %d",
+                            planner.coveredPercent(stations, input), stations.size());
+                }
                 Layer coverageMap = planner.coverageMap(stations, input);
-                double coveredPercent = planner.coveredPercent(stations, input);
                 BufferedImage resultImage = MapPanel.renderCoverage(inputImage, coverageMap);
-                return new PlanningResult(stations, coverageMap, coveredPercent, resultImage);
+                return new PlanningResult(stations, coverageMap, resultImage, summary);
             }
 
             @Override
@@ -238,8 +276,7 @@ public final class SpotFindPanel extends JPanel {
                     selected = result.stations();
                     coverage = result.coverage();
                     coverageImage = result.coverageImage();
-                    resultSummary.setText(String.format(Locale.ROOT, "Coverage %.1f%%   |   Stations %d",
-                            result.coveredPercent(), selected.size()));
+                    resultSummary.setText(result.summary());
                     coverageView.setEnabled(true);
                     coverageView.setSelected(true);
                     updateMapView();
@@ -258,8 +295,23 @@ public final class SpotFindPanel extends JPanel {
         worker.execute();
     }
 
+    private static String formatTargetSummary(SitePlanner.TargetPlan plan, double targetPercent) {
+        if (!plan.hasValidCells()) {
+            return "No valid elevation cells";
+        }
+        String format = plan.targetReached()
+                ? "Target %s%% reached   |   Coverage %.1f%%   |   Recommended stations %d"
+                : "Target %s%% unreachable   |   Maximum coverage %.1f%%   |   Stations %d";
+        return String.format(Locale.ROOT, format, targetPercent, plan.coveredPercent(), plan.stations().size());
+    }
+
     private void setPlanningInProgress(boolean inProgress) {
         openButton.setEnabled(!inProgress);
+        planningMode.setEnabled(!inProgress);
+        kField.setEnabled(!inProgress);
+        targetField.setEnabled(!inProgress);
+        antennaField.setEnabled(!inProgress);
+        radiusField.setEnabled(!inProgress);
         runButton.setEnabled(!inProgress);
         exportButton.setEnabled(!inProgress);
         planningProgress.setIndeterminate(inProgress);

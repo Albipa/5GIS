@@ -1,14 +1,21 @@
 package signalplanner;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
+import java.util.OptionalLong;
 
 /**
  * All siting algorithms: find candidates, compute coverage, select the best K.
  * Works on a single elevation raster for now (no population yet).
  */
 public class SitePlanner {
+
+    record TargetPlan(List<Station> stations, double coveredPercent, boolean targetReached, boolean hasValidCells) {}
+
+    private record GreedySelection(List<Station> stations, long coveredCells) {}
 
     private double antennaHeight;
     private double radius;
@@ -105,7 +112,7 @@ public class SitePlanner {
                     continue;
                 }
                 double targetElevation = elevation.getValue(row, col);
-                if (targetElevation != noData && !Double.isNaN(targetElevation)
+                if (isValidElevation(targetElevation, noData)
                         && hasLineOfSight(elevation, noData, stationRow, stationCol, antennaElevation,
                                 row, col, targetElevation)) {
                     coveredRow[col] = true;
@@ -160,9 +167,40 @@ public class SitePlanner {
     /** Step 3: greedily select K stations that together cover the most cells. */
     public List<Station> selectBest(List<Station> candidates, int k) {
         int rounds = Math.max(0, Math.min(k, candidates.size()));
-        List<Station> selected = new ArrayList<>(rounds);
+        return selectGreedy(candidates, rounds, OptionalLong.empty()).stations();
+    }
+
+    /** Selects a greedy prefix that reaches the target or exhausts all additional coverage. */
+    TargetPlan selectForCoverage(List<Station> candidates, Layer elevation, double targetPercent) {
+        if (!(targetPercent > 0 && targetPercent <= 100)) {
+            throw new IllegalArgumentException("Target coverage must be greater than 0% and at most 100%.");
+        }
+
+        long validCells = 0;
+        double noData = elevation.getNoData();
+        for (int row = 0; row < elevation.getNRows(); row++) {
+            for (int col = 0; col < elevation.getNCols(); col++) {
+                if (isValidElevation(elevation.getValue(row, col), noData)) {
+                    validCells++;
+                }
+            }
+        }
+        if (validCells == 0) {
+            return new TargetPlan(List.of(), 0.0, false, false);
+        }
+
+        // Round up to a whole cell so a displayed percentage cannot decide whether the target was met.
+        long requiredCells = BigDecimal.valueOf(targetPercent).movePointLeft(2)
+                .multiply(BigDecimal.valueOf(validCells)).setScale(0, RoundingMode.CEILING).longValueExact();
+        GreedySelection result = selectGreedy(candidates, candidates.size(), OptionalLong.of(requiredCells));
+        double coveredPercent = result.coveredCells() * 100.0 / validCells;
+        return new TargetPlan(result.stations(), coveredPercent, result.coveredCells() >= requiredCells, true);
+    }
+
+    private GreedySelection selectGreedy(List<Station> candidates, int rounds, OptionalLong targetCells) {
+        List<Station> selected = new ArrayList<>();
         if (rounds == 0) {
-            return selected;
+            return new GreedySelection(selected, 0);
         }
 
         Station[] stations = candidates.toArray(new Station[0]);
@@ -187,9 +225,11 @@ public class SitePlanner {
         }
 
         BitSet covered = new BitSet();
-        for (int round = 0; round < rounds; round++) {
+        long coveredCells = 0;
+        long coverageGoal = targetCells.orElse(Long.MAX_VALUE);
+        for (int round = 0; round < rounds && coveredCells < coverageGoal; round++) {
             int bestIndex = -1;
-            int bestGain = -1;
+            int bestGain = targetCells.isPresent() ? 0 : -1;
             for (int i = 0; i < stations.length; i++) {
                 // Gains can only decrease, so a cached gain can rule out a candidate.
                 if (gains[i] <= bestGain) {
@@ -204,11 +244,15 @@ public class SitePlanner {
                     bestGain = gains[i];
                 }
             }
+            if (bestIndex < 0) {
+                break;
+            }
             selected.add(stations[bestIndex]);
             covered.or(remainingCoverage[bestIndex]);
+            coveredCells += bestGain;
             gains[bestIndex] = -1;
         }
-        return selected;
+        return new GreedySelection(selected, coveredCells);
     }
 
     /** Builds a coverage map: 1 = covered, 0 = not covered. */
@@ -259,7 +303,7 @@ public class SitePlanner {
             }
             for (int col = 0; col < cols; col++) {
                 double height = elevation.getValue(row, col);
-                if (height == noData || Double.isNaN(height)) {
+                if (!isValidElevation(height, noData)) {
                     continue;
                 }
                 valid++;
@@ -272,5 +316,9 @@ public class SitePlanner {
             }
         }
         return valid == 0 ? 0.0 : covered * 100.0 / valid;
+    }
+
+    private static boolean isValidElevation(double height, double noData) {
+        return height != noData && !Double.isNaN(height);
     }
 }
