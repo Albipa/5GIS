@@ -54,8 +54,10 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     private final JTextField blockCountField = field("40", "numBlocks",
             "Number of Voronoi blocks (building sites).");
     private final JComboBox<SeedStyle> seedStyleBox = new JComboBox<>(SeedStyle.values());
+    private final JLabel jitterLabel = new JLabel("Jitter");
     private final JTextField jitterField = field("0.25", "jitter",
             "Jitter as a fraction of a seed-grid cell (0 to 0.5).");
+    private final JLabel lloydIterationsLabel = new JLabel("Lloyd iterations");
     private final JTextField lloydIterationsField = field("0", "lloydIterations",
             "Relaxed seed style only: number of Lloyd iterations.");
     private final JTextField emptyFractionField = field("0.1", "emptyFraction",
@@ -106,7 +108,9 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
         this.cityGenerated = Objects.requireNonNull(cityGenerated, "City callback must not be null");
         seedStyleBox.setSelectedItem(SeedStyle.JITTERED_GRID);
         heightModeBox.setSelectedItem(HeightMode.CITY_CENTER_FALLOFF);
+        seedStyleBox.addActionListener(event -> updateBlockParameterVisibility());
         buildPanel();
+        updateBlockParameterVisibility();
         updatePreview();
     }
 
@@ -189,8 +193,8 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
         row = addRow(group, row, "Count", register(blockCountField));
         row = addRow(group, row, "Seed style", register(seedStyleBox,
                 "How block centres are placed."));
-        row = addRow(group, row, "Jitter", register(jitterField));
-        row = addRow(group, row, "Lloyd iterations", register(lloydIterationsField));
+        row = addRow(group, row, jitterLabel, register(jitterField));
+        row = addRow(group, row, lloydIterationsLabel, register(lloydIterationsField));
         row = addRow(group, row, "Empty fraction", register(emptyFractionField));
         register(borderStreetBox, "Draw a street along the map boundary.");
         GridBagConstraints checkboxConstraints = constraints(0, row);
@@ -304,6 +308,16 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
         maxHeightField.setText(Double.toString(params.maxHeight()));
         errorLabel.setText(" ");
         updatePreview();
+    }
+
+    private void updateBlockParameterVisibility() {
+        SeedStyle seedStyle = (SeedStyle) seedStyleBox.getSelectedItem();
+        jitterLabel.setVisible(seedStyle == SeedStyle.JITTERED_GRID);
+        jitterField.setVisible(seedStyle == SeedStyle.JITTERED_GRID);
+        lloydIterationsLabel.setVisible(seedStyle == SeedStyle.RELAXED);
+        lloydIterationsField.setVisible(seedStyle == SeedStyle.RELAXED);
+        jitterField.getParent().revalidate();
+        jitterField.getParent().repaint();
     }
 
     private void resetSettings() {
@@ -557,7 +571,11 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     }
 
     private static int addRow(JPanel panel, int row, String label, JComponent component) {
-        JLabel labelComponent = new JLabel(label);
+        return addRow(panel, row, new JLabel(label), component);
+    }
+
+    private static int addRow(JPanel panel, int row, JLabel label, JComponent component) {
+        JLabel labelComponent = label;
         labelComponent.setToolTipText(component.getToolTipText());
         GridBagConstraints labelConstraints = constraints(0, row);
         panel.add(labelComponent, labelConstraints);
