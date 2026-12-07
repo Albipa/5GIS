@@ -85,6 +85,28 @@ class SpotFindPanelTest {
     }
 
     @Test
+    void coveredHousesAndRoadsUseDistinctTealGreenColors() {
+        CityParams params = new CityParams(2, 1, 1, 1, 0, 1,
+                CityParams.SeedStyle.JITTERED_GRID, 0, 0, 0, false,
+                CityParams.HeightMode.CONSTANT, 3, 0, 0, 3, 30);
+        Layer elevation = new Layer(CityGenerator.generate(params, (completed, total) -> { }));
+        elevation.setValue(0, 0, 3);
+        elevation.setValue(0, 1, 0);
+        Layer coverage = new Layer("coverage", elevation);
+        coverage.setValue(0, 0, 1);
+        coverage.setValue(0, 1, 1);
+        BufferedImage elevationImage = new BufferedImage(2, 1, BufferedImage.TYPE_INT_ARGB);
+        elevationImage.setRGB(0, 0, 0xFF808080);
+        elevationImage.setRGB(1, 0, 0xFF808080);
+
+        BufferedImage rendered = MapPanel.renderCoverage(elevationImage, elevation, coverage);
+
+        assertEquals(MapPanel.COVERED_HOUSE_COLOR.getRGB(), rendered.getRGB(0, 0));
+        assertEquals(MapPanel.COVERED_ROAD_COLOR.getRGB(), rendered.getRGB(1, 0));
+        assertFalse(MapPanel.COVERED_HOUSE_COLOR.equals(MapPanel.COVERED_ROAD_COLOR));
+    }
+
+    @Test
     void savesCurrentMapAsPngAndAddsExtension() throws Exception {
         CityParams params = new CityParams(10, 10, 1, 1, 0, 1,
                 CityParams.SeedStyle.JITTERED_GRID, 0, 0, 0, false,

@@ -143,7 +143,8 @@ public final class SpotFindPanel extends JPanel {
         elevationLegend.add(new JLabel("Elevation (lighter = lower)"));
         elevationLegend.add(legendItem("No data", MapPanel.NO_DATA_COLOR));
         JPanel coverageLegend = new JPanel(new FlowLayout(FlowLayout.LEADING, 12, 6));
-        coverageLegend.add(legendItem("Covered", MapPanel.COVERED_COLOR));
+        coverageLegend.add(legendItem("Covered house", MapPanel.COVERED_HOUSE_COLOR));
+        coverageLegend.add(legendItem("Covered road", MapPanel.COVERED_ROAD_COLOR));
         coverageLegend.add(legendItem("Uncovered", MapPanel.UNCOVERED_COLOR));
         coverageLegend.add(legendItem("No data", MapPanel.NO_DATA_COLOR));
         coverageLegend.add(legendItem("Selected station", MapPanel.STATION_COLOR));
@@ -307,7 +308,7 @@ public final class SpotFindPanel extends JPanel {
                             planner.coveredPercent(stations, input), stations.size());
                 }
                 Layer coverageMap = planner.coverageMap(stations, input);
-                BufferedImage resultImage = MapPanel.renderCoverage(inputImage, coverageMap);
+                BufferedImage resultImage = MapPanel.renderCoverage(inputImage, input, coverageMap);
                 return new PlanningResult(stations, coverageMap, resultImage, summary);
             }
 

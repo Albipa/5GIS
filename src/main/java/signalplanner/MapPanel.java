@@ -18,7 +18,8 @@ import kth.gis5g.view.ColorRamp;
 /** Draws a raster layer and the station locations on top of it. */
 public class MapPanel extends JPanel {
 
-    static final Color COVERED_COLOR = new Color(0x238B79);
+    static final Color COVERED_HOUSE_COLOR = new Color(0x238B79);
+    static final Color COVERED_ROAD_COLOR = new Color(0x66BB6A);
     static final Color UNCOVERED_COLOR = new Color(0xA8A8A8);
     static final Color NO_DATA_COLOR = new Color(0xE2E9F1);
     static final Color STATION_COLOR = new Color(0xC95016);
@@ -60,7 +61,7 @@ public class MapPanel extends JPanel {
         return ColorRamp.forRaster(raster).render(raster);
     }
 
-    static BufferedImage renderCoverage(BufferedImage elevationImage, Layer coverage) {
+    static BufferedImage renderCoverage(BufferedImage elevationImage, Layer elevation, Layer coverage) {
         if (elevationImage == null) {
             return null;
         }
@@ -77,7 +78,13 @@ public class MapPanel extends JPanel {
                 if (pixels[col] == 0) {
                     continue;
                 }
-                Color base = coverage.getValue(row, col) == 1 ? COVERED_COLOR : UNCOVERED_COLOR;
+                Color base;
+                if (coverage.getValue(row, col) != 1) {
+                    base = UNCOVERED_COLOR;
+                } else {
+                    base = elevation.getValue(row, col) > 0
+                            ? COVERED_HOUSE_COLOR : COVERED_ROAD_COLOR;
+                }
                 int shade = ((pixels[col] & 0xFF) - 128) / 5;
                 int red = base.getRed() + shade;
                 int green = base.getGreen() + shade;
