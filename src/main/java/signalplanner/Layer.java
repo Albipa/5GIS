@@ -24,6 +24,9 @@ public class Layer {
     private double noData;
     private double[][] values; // values[row][col], row 0 = top
 
+    private Layer() {
+    }
+
     /** Copies the in-memory city grid and its georeference for planning. */
     Layer(Raster raster) {
         this.name = "elevation";
@@ -37,6 +40,24 @@ public class Layer {
         for (int row = 0; row < nRows; row++) {
             this.values[row] = raster.values[row].clone();
         }
+    }
+
+    static Layer readOnlyView(Raster raster) {
+        Layer view = new Layer();
+        view.name = "elevation";
+        view.nRows = raster.nRows;
+        view.nCols = raster.nCols;
+        view.xll = raster.origin[0];
+        view.yll = raster.origin[1];
+        view.cellSize = raster.resolution;
+        view.noData = raster.nullValue;
+        view.values = raster.values;
+        return view;
+    }
+
+    Raster rasterView() {
+        return Raster.wrapValues(nRows, nCols, nCols * cellSize, nRows * cellSize,
+                cellSize, new double[]{xll, yll}, noData, values);
     }
 
     /** Opens a raster from an ASCII Grid file. */

@@ -52,6 +52,74 @@ class SitePlannerTest {
         assertTrue(plan.stations().isEmpty());
     }
 
+    @Test
+    void optimizedWindowCoverageMatchesReferenceOnFlatAndObstructedRasters() {
+        assertOptimizedMatchesReference(new double[][]{
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5}});
+        assertOptimizedMatchesReference(new double[][]{
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 30, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5},
+                {5, 5, 5, 5, 5, 5, 5}});
+    }
+
+    private static void assertOptimizedMatchesReference(double[][] heights) {
+        var source = new se.kth.ag2411.mapalgebra.Layer(
+                "elevation", heights.length, heights[0].length, new double[]{0, 0}, 1, -9999);
+        for (int row = 0; row < heights.length; row++) {
+            for (int col = 0; col < heights[row].length; col++) {
+                source.values[row][col] = heights[row][col];
+            }
+        }
+        Layer elevation = new Layer(Raster.fromLayer(source));
+        SitePlanner reference = new SitePlanner(10, 3);
+        List<Station> referenceCandidates = reference.findCandidates(elevation);
+        for (Station station : referenceCandidates) {
+            reference.computeCoverage(station, elevation);
+        }
+        List<Station> expected = reference.selectBest(referenceCandidates, 3);
+        double expectedCoverage = reference.coveredPercent(expected, elevation);
+        java.util.BitSet expectedMask = new java.util.BitSet(elevation.getNRows() * elevation.getNCols());
+        for (Station station : expected) {
+            boolean[][] mask = station.getCoverage();
+            for (int row = 0; row < elevation.getNRows(); row++) {
+                for (int col = 0; col < elevation.getNCols(); col++) {
+                    if (mask[row][col]) {
+                        expectedMask.set(row * elevation.getNCols() + col);
+                    }
+                }
+            }
+        }
+
+        SitePlanner optimized = new SitePlanner(10, 3);
+        SitePlanner.OptimizedPlan actual = optimized.planBest(
+                elevation, 3, 1, () -> { }, ignored -> { });
+
+        assertEquals(expected.stream().map(station -> station.getRow() + ":" + station.getCol()).toList(),
+                actual.stations().stream().map(station -> station.getRow() + ":" + station.getCol()).toList());
+        assertEquals(expectedCoverage, actual.coveredPercent());
+        assertEquals(expectedMask, actual.coveredMask());
+
+        SitePlanner.TargetPlan referenceTarget =
+                reference.selectForCoverage(referenceCandidates, elevation, 75);
+        SitePlanner.OptimizedPlan optimizedTarget =
+                optimized.planForCoverage(elevation, 1, 75, () -> { }, ignored -> { });
+        assertEquals(referenceTarget.stations().stream()
+                        .map(station -> station.getRow() + ":" + station.getCol()).toList(),
+                optimizedTarget.stations().stream()
+                        .map(station -> station.getRow() + ":" + station.getCol()).toList());
+        assertEquals(referenceTarget.coveredPercent(), optimizedTarget.coveredPercent());
+    }
+
     private static Layer elevation(double... heights) {
         var source = new se.kth.ag2411.mapalgebra.Layer("elevation", 1, heights.length, new double[]{0, 0}, 1, -9999);
         source.values[0] = heights;

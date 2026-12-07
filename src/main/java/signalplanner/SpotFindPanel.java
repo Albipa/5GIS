@@ -7,12 +7,15 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.io.BufferedWriter;
 import java.io.File;
+import java.io.FileWriter;
 import java.io.IOException;
-import java.io.PrintWriter;
 import java.nio.file.Path;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
@@ -35,16 +38,23 @@ import kth.gis5g.view.RasterView;
 /** SpotFind workspace for loading rasters, planning sites and exporting results. */
 public final class SpotFindPanel extends JPanel {
     private static final long serialVersionUID = 1L;
+    private static final int AUTO_STRIDE_SMALL_CELLS = 250_000;
+    private static final int AUTO_STRIDE_MEDIUM_CELLS = 4_000_000;
     private static final String FIXED_STATION_COUNT = "Fixed station count";
     private static final String TARGET_COVERAGE = "Target coverage";
+    private static final String AUTO_STRIDE = "auto";
+
+    private record PlanningResult(
+            List<Station> stations, BitSet coverageMask, BufferedImage coverageImage, String summary) {}
 
     private Layer elevation;
     private Raster cityRaster;
     private boolean usingCityRaster = true;
-    private Layer coverage;
+    private BitSet coverageMask;
     private List<Station> selected = List.of();
     private BufferedImage elevationImage;
     private BufferedImage coverageImage;
+    private SwingWorker<PlanningResult, Void> planningWorker;
 
     private final RasterView mapPanel = new RasterView();
     private JPanel mapView;
@@ -58,11 +68,13 @@ public final class SpotFindPanel extends JPanel {
     private final JTextField targetField = new JTextField("80", 4);
     private final JTextField antennaField = new JTextField("10", 4);
     private final JTextField radiusField = new JTextField("50", 4);
+    private final JTextField strideField = new JTextField(AUTO_STRIDE, 4);
     private final JButton openButton = new JButton("Open raster");
     private final JButton useCityRasterButton = new JButton("Use city map");
     private final JButton runButton = new JButton("Run");
     private final JButton exportButton = new JButton("Export");
     private final JButton saveImageButton = new JButton("Save Image...");
+    private final JButton cancelButton = new JButton("Cancel");
     private final JProgressBar planningProgress = new JProgressBar();
 
     public SpotFindPanel() {
@@ -76,6 +88,12 @@ public final class SpotFindPanel extends JPanel {
         exportButton.addActionListener(e -> exportResults());
         saveImageButton.addActionListener(e -> chooseSaveImage());
         saveImageButton.setEnabled(false);
+        cancelButton.setEnabled(false);
+        cancelButton.addActionListener(e -> {
+            if (planningWorker != null) {
+                planningWorker.cancel(true);
+            }
+        });
 
         JPanel controls = new JPanel();
         controls.add(openButton);
@@ -98,9 +116,15 @@ public final class SpotFindPanel extends JPanel {
         radiusLabel.setLabelFor(radiusField);
         controls.add(radiusLabel);
         controls.add(radiusField);
+        JLabel strideLabel = new JLabel("Candidate stride");
+        strideLabel.setLabelFor(strideField);
+        strideField.setToolTipText("Auto uses stride 1 for small maps, 2 for medium maps, and 4 for large maps.");
+        controls.add(strideLabel);
+        controls.add(strideField);
         controls.add(runButton);
         controls.add(exportButton);
         controls.add(saveImageButton);
+        controls.add(cancelButton);
 
         planningProgress.setString("Loading... Calculating coverage");
         planningProgress.setStringPainted(true);
@@ -199,16 +223,17 @@ public final class SpotFindPanel extends JPanel {
     }
 
     private void useCityRaster() {
-        setElevation(new Layer(cityRaster), true);
+        setElevation(Layer.readOnlyView(cityRaster), true);
     }
 
     private void setElevation(Layer input, boolean fromCity) {
         elevationImage = MapPanel.renderElevation(input);
         elevation = input;
-        mapPanel.setRaster(toRaster(input));
+        Raster viewRaster = fromCity ? cityRaster : input.rasterView();
+        mapPanel.setRaster(viewRaster, elevationImage);
         saveImageButton.setEnabled(elevationImage != null);
         usingCityRaster = fromCity;
-        coverage = null;
+        coverageMask = null;
         coverageImage = null;
         selected = List.of();
         resultSummary.setText("");
@@ -217,27 +242,6 @@ public final class SpotFindPanel extends JPanel {
         mapLegend.setVisible(true);
         updateMapView();
         updateCityRasterButton();
-    }
-
-    private static Raster toRaster(Layer source) {
-        int rows = source.getNRows();
-        int columns = source.getNCols();
-        double cellSize = source.getCellSize();
-        if (rows <= 0 || columns <= 0) {
-            throw new IllegalArgumentException("Elevation raster must have positive dimensions");
-        }
-        double[] origin = {
-                source.getX(0) - cellSize / 2,
-                source.getY(rows - 1) - cellSize / 2
-        };
-        se.kth.ag2411.mapalgebra.Layer rasterLayer = new se.kth.ag2411.mapalgebra.Layer(
-                source.getName(), rows, columns, origin, cellSize, source.getNoData());
-        for (int row = 0; row < rows; row++) {
-            for (int column = 0; column < columns; column++) {
-                rasterLayer.values[row][column] = source.getValue(row, column);
-            }
-        }
-        return Raster.fromLayer(rasterLayer);
     }
 
     private void updateCityRasterButton() {
@@ -267,15 +271,17 @@ public final class SpotFindPanel extends JPanel {
         double targetPercent;
         double antennaHeight;
         double radius;
+        int stride;
         try {
             k = targetMode ? 0 : Integer.parseInt(kField.getText());
             targetPercent = targetMode ? Double.parseDouble(targetField.getText()) : 0;
             antennaHeight = Double.parseDouble(antennaField.getText());
             radius = Double.parseDouble(radiusField.getText());
+            stride = parseCandidateStride(strideField.getText(), elevation);
         } catch (NumberFormatException ex) {
             String message = targetMode
-                    ? "Enter numbers for target coverage, antenna height and radius."
-                    : "Enter a whole number for K and numbers for antenna height and radius.";
+                    ? "Enter numbers for target coverage, antenna height and radius, and a valid candidate stride."
+                    : "Enter a whole number for K and numbers for antenna height, radius and candidate stride.";
             JOptionPane.showMessageDialog(this, message);
             return;
         }
@@ -283,66 +289,166 @@ public final class SpotFindPanel extends JPanel {
             JOptionPane.showMessageDialog(this, "Target coverage must be greater than 0% and at most 100%.");
             return;
         }
+        if (!(radius > 0) || !Double.isFinite(radius)) {
+            JOptionPane.showMessageDialog(this, "Radius must be finite and positive.");
+            return;
+        }
+        if (!checkMemoryBudget(elevation, radius, stride, targetMode ? Integer.MAX_VALUE : k)) {
+            return;
+        }
 
         Layer input = elevation;
-        BufferedImage inputImage = elevationImage;
-        record PlanningResult(List<Station> stations, Layer coverage, BufferedImage coverageImage, String summary) {}
-
-        SwingWorker<PlanningResult, Void> worker = new SwingWorker<>() {
+        planningWorker = new SwingWorker<>() {
             @Override
             protected PlanningResult doInBackground() {
                 SitePlanner planner = new SitePlanner(antennaHeight, radius);
-                List<Station> candidates = planner.findCandidates(input);
-                for (Station station : candidates) {
-                    planner.computeCoverage(station, input);
-                }
-                List<Station> stations;
+                SitePlanner.CancellationCheck cancellation = () -> {
+                    if (isCancelled()) {
+                        throw new CancellationException("SpotFind planning was cancelled");
+                    }
+                };
+                SitePlanner.OptimizedPlan plan;
                 String summary;
                 if (targetMode) {
-                    SitePlanner.TargetPlan plan = planner.selectForCoverage(candidates, input, targetPercent);
-                    stations = plan.stations();
+                    plan = planner.planForCoverage(input, stride, targetPercent, cancellation,
+                            this::setProgress);
                     summary = formatTargetSummary(plan, targetPercent);
                 } else {
-                    stations = planner.selectBest(candidates, k);
+                    plan = planner.planBest(input, k, stride, cancellation, this::setProgress);
                     summary = String.format(Locale.ROOT, "Coverage %.1f%%   |   Stations %d",
-                            planner.coveredPercent(stations, input), stations.size());
+                            plan.coveredPercent(), plan.stations().size());
                 }
-                Layer coverageMap = planner.coverageMap(stations, input);
-                BufferedImage resultImage = MapPanel.renderCoverage(inputImage, input, coverageMap);
-                return new PlanningResult(stations, coverageMap, resultImage, summary);
+                BufferedImage resultImage = MapPanel.renderCoverage(input, plan.coveredMask(),
+                        elevationImage.getWidth(), elevationImage.getHeight());
+                return new PlanningResult(plan.stations(), plan.coveredMask(), resultImage, summary);
             }
 
             @Override
             protected void done() {
                 setPlanningInProgress(false);
+                planningWorker = null;
                 if (elevation != input) {
                     return;
                 }
                 try {
                     PlanningResult result = get();
                     selected = result.stations();
-                    coverage = result.coverage();
+                    coverageMask = result.coverageMask();
                     coverageImage = result.coverageImage();
                     resultSummary.setText(result.summary());
                     coverageView.setEnabled(true);
                     coverageView.setSelected(true);
                     updateMapView();
                 } catch (ExecutionException ex) {
-                    JOptionPane.showMessageDialog(SpotFindPanel.this, "Planning failed: " + ex.getCause(),
-                            "Planning failed", JOptionPane.ERROR_MESSAGE);
+                    Throwable cause = ex.getCause();
+                    if (cause instanceof OutOfMemoryError) {
+                        coverageMask = null;
+                        coverageImage = null;
+                        selected = List.of();
+                        coverageView.setEnabled(false);
+                        elevationView.setSelected(true);
+                        updateMapView();
+                        JOptionPane.showMessageDialog(SpotFindPanel.this,
+                                "SpotFind ran out of memory. Increase candidate stride, reduce the radius, "
+                                        + "or use a smaller raster.",
+                                "Insufficient memory", JOptionPane.ERROR_MESSAGE);
+                    } else {
+                        JOptionPane.showMessageDialog(SpotFindPanel.this, "Planning failed: " + cause,
+                                "Planning failed", JOptionPane.ERROR_MESSAGE);
+                    }
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                     JOptionPane.showMessageDialog(SpotFindPanel.this, "Could not retrieve the planning result.",
                             "Planning interrupted", JOptionPane.ERROR_MESSAGE);
+                } catch (CancellationException ex) {
+                    resultSummary.setText("Planning cancelled");
                 }
             }
         };
 
+        planningWorker.addPropertyChangeListener(event -> {
+            if ("progress".equals(event.getPropertyName())) {
+                int progress = (Integer) event.getNewValue();
+                planningProgress.setIndeterminate(false);
+                planningProgress.setValue(progress);
+                planningProgress.setString("Planning... " + progress + "%");
+            }
+        });
         setPlanningInProgress(true);
-        worker.execute();
+        planningWorker.execute();
     }
 
-    private static String formatTargetSummary(SitePlanner.TargetPlan plan, double targetPercent) {
+    private static int parseCandidateStride(String value, Layer layer) {
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        if (AUTO_STRIDE.equals(normalized)) {
+            long cells = (long) layer.getNRows() * layer.getNCols();
+            return cells <= AUTO_STRIDE_SMALL_CELLS ? 1
+                    : cells <= AUTO_STRIDE_MEDIUM_CELLS ? 2 : 4;
+        }
+        int stride = Integer.parseInt(normalized);
+        if (stride < 1) {
+            throw new NumberFormatException("Candidate stride must be positive");
+        }
+        return stride;
+    }
+
+    private boolean checkMemoryBudget(Layer layer, double radius, int stride, int requestedStations) {
+        long cells = (long) layer.getNRows() * layer.getNCols();
+        if (cells > Integer.MAX_VALUE) {
+            JOptionPane.showMessageDialog(this,
+                    "This raster exceeds SpotFind's supported in-memory cell count. Use a smaller raster.",
+                    "Raster too large", JOptionPane.ERROR_MESSAGE);
+            return false;
+        }
+        long rows = layer.getNRows();
+        long cols = layer.getNCols();
+        long candidateRows = (rows + stride - 1) / stride;
+        long candidateCols = (cols + stride - 1) / stride;
+        long candidateCapacity = candidateRows * candidateCols;
+        long stationCapacity = Math.min(candidateCapacity, Math.max(0, requestedStations));
+        double radiusCells = radius / layer.getCellSize();
+        long reach = Double.isFinite(radiusCells)
+                ? Math.min((long) radiusCells, Math.max(rows, cols)) : Math.max(rows, cols);
+        long windowCells = Math.min(rows, reach * 2 + 1) * Math.min(cols, reach * 2 + 1);
+        long previewCells = Math.min(rows, MapPanel.MAX_PREVIEW_HEIGHT)
+                * Math.min(cols, MapPanel.MAX_PREVIEW_WIDTH);
+        long estimatedBytes = saturatingAdd(
+                saturatingAdd(saturatingMultiply(candidateCapacity, 16),
+                        saturatingMultiply(stationCapacity, 64)),
+                saturatingAdd((cells + 7) / 8,
+                        saturatingAdd((windowCells + 7) / 8, saturatingMultiply(previewCells, 4))));
+        long used = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+        long available = Math.max(0, Runtime.getRuntime().maxMemory() - used);
+        long guardedEstimate = saturatingMultiply(estimatedBytes, 13) / 10;
+        if (guardedEstimate <= available * 0.7) {
+            return true;
+        }
+        JOptionPane.showMessageDialog(this,
+                String.format(Locale.ROOT,
+                        "Estimated SpotFind workspace is %.0f MiB, but only %.0f MiB of heap is available. "
+                                + "Increase candidate stride, reduce the radius, or use a smaller raster.",
+                        guardedEstimate / (1024.0 * 1024.0), available / (1024.0 * 1024.0)),
+                "Insufficient memory", JOptionPane.ERROR_MESSAGE);
+        return false;
+    }
+
+    private static long saturatingMultiply(long first, long second) {
+        try {
+            return Math.multiplyExact(first, second);
+        } catch (ArithmeticException exception) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    private static long saturatingAdd(long first, long second) {
+        try {
+            return Math.addExact(first, second);
+        } catch (ArithmeticException exception) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    private static String formatTargetSummary(SitePlanner.OptimizedPlan plan, double targetPercent) {
         if (!plan.hasValidCells()) {
             return "No valid elevation cells";
         }
@@ -359,9 +465,15 @@ public final class SpotFindPanel extends JPanel {
         targetField.setEnabled(!inProgress);
         antennaField.setEnabled(!inProgress);
         radiusField.setEnabled(!inProgress);
+        strideField.setEnabled(!inProgress);
         runButton.setEnabled(!inProgress);
         exportButton.setEnabled(!inProgress);
+        cancelButton.setEnabled(inProgress);
         planningProgress.setIndeterminate(inProgress);
+        if (inProgress) {
+            planningProgress.setValue(0);
+            planningProgress.setString("Planning...");
+        }
         planningProgress.setVisible(inProgress);
         updateCityRasterButton();
     }
@@ -420,7 +532,7 @@ public final class SpotFindPanel extends JPanel {
 
     /** Writes the selected stations to CSV and the coverage map to ASCII Grid. */
     private void exportResults() {
-        if (coverage == null) {
+        if (coverageMask == null) {
             JOptionPane.showMessageDialog(this, "Run planning before exporting.");
             return;
         }
@@ -432,20 +544,55 @@ public final class SpotFindPanel extends JPanel {
         }
 
         File outputFolder = chooser.getSelectedFile();
-        try (PrintWriter csv = new PrintWriter(new File(outputFolder, "stations.csv"))) {
-            csv.println("id,x,y,row,col,ground_height,antenna_height");
+        try (BufferedWriter csv = new BufferedWriter(new FileWriter(new File(outputFolder, "stations.csv")));
+                BufferedWriter grid = new BufferedWriter(new FileWriter(new File(outputFolder, "coverage.asc")))) {
+            csv.write("id,x,y,row,col,ground_height,antenna_height");
+            csv.newLine();
             int id = 1;
             for (Station station : selected) {
                 int row = station.getRow();
                 int col = station.getCol();
-                csv.println(id + "," + elevation.getX(col) + "," + elevation.getY(row)
+                csv.write(id + "," + elevation.getX(col) + "," + elevation.getY(row)
                         + "," + row + "," + col + "," + station.getGroundHeight()
                         + "," + station.getAntennaHeight());
+                csv.newLine();
                 id++;
             }
-            coverage.save(new File(outputFolder, "coverage.asc").getPath());
+            writeCoverageGrid(grid, elevation, coverageMask);
         } catch (IOException ex) {
             JOptionPane.showMessageDialog(this, "Export failed: " + ex.getMessage());
+        }
+    }
+
+    static void writeCoverageGrid(BufferedWriter writer, Layer elevation, BitSet coverageMask) throws IOException {
+        int rows = elevation.getNRows();
+        int cols = elevation.getNCols();
+        double cellSize = elevation.getCellSize();
+        writer.write("ncols " + cols);
+        writer.newLine();
+        writer.write("nrows " + rows);
+        writer.newLine();
+        writer.write("xllcorner " + (elevation.getX(0) - cellSize / 2));
+        writer.newLine();
+        writer.write("yllcorner " + (elevation.getY(rows - 1) - cellSize / 2));
+        writer.newLine();
+        writer.write("cellsize " + cellSize);
+        writer.newLine();
+        writer.write("NODATA_value " + elevation.getNoData());
+        writer.newLine();
+        for (int row = 0; row < rows; row++) {
+            for (int col = 0; col < cols; col++) {
+                if (col > 0) {
+                    writer.write(' ');
+                }
+                double elevationValue = elevation.getValue(row, col);
+                if (elevationValue == elevation.getNoData() || Double.isNaN(elevationValue)) {
+                    writer.write(Double.toString(elevation.getNoData()));
+                } else {
+                    writer.write(coverageMask.get(row * cols + col) ? '1' : '0');
+                }
+            }
+            writer.newLine();
         }
     }
 }

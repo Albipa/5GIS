@@ -12,6 +12,32 @@ public final class Raster extends Layer {
         this.heightMetres = heightMetres;
     }
 
+    private Raster(int nRows, int nCols, double widthMetres, double heightMetres,
+            double cellSize, double[] origin, double nullValue, double[][] values) {
+        super("city", nRows, nCols, origin, cellSize, nullValue, values);
+        this.widthMetres = widthMetres;
+        this.heightMetres = heightMetres;
+    }
+
+    public static Raster wrapValues(int nRows, int nCols, double widthMetres, double heightMetres,
+            double cellSize, double[] origin, double nullValue, double[][] values) {
+        if (nRows <= 0 || nCols <= 0 || values == null || values.length != nRows
+                || origin == null || origin.length < 2
+                || !Double.isFinite(widthMetres) || widthMetres <= 0
+                || !Double.isFinite(heightMetres) || heightMetres <= 0
+                || !Double.isFinite(cellSize) || cellSize <= 0
+                || !Double.isFinite(origin[0]) || !Double.isFinite(origin[1])) {
+            throw new IllegalArgumentException("Raster dimensions and grid metadata must be valid");
+        }
+        for (int row = 0; row < nRows; row++) {
+            if (values[row] == null || values[row].length != nCols) {
+                throw new IllegalArgumentException("Raster has invalid row " + row);
+            }
+        }
+        return new Raster(nRows, nCols, widthMetres, heightMetres,
+                cellSize, origin, nullValue, values);
+    }
+
     public static Raster fromLayer(Layer layer) {
         validateLayer(layer);
         return copyLayer(layer, layer.nCols * layer.resolution,

@@ -62,6 +62,10 @@ public final class ColorRamp {
         return new Color(argbFor(value, noDataValue), true);
     }
 
+    public int argbForValue(double value, double noDataValue) {
+        return argbFor(value, noDataValue);
+    }
+
     private int argbFor(double value, double noDataValue) {
         if (isNoData(value, noDataValue) || !Double.isFinite(value)) {
             return TRANSPARENT.getRGB();

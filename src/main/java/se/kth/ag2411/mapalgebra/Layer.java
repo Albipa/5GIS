@@ -157,6 +157,17 @@ public class Layer {
 		this.values = new double[nRows][nCols];
 	}
 
+	public Layer(String name, int nRows, int nCols, double[] origin,
+			double resolution, double nullValue, double[][] values) {
+		this.name = name;
+		this.nRows = nRows;
+		this.nCols = nCols;
+		this.origin = origin.clone();
+		this.resolution = resolution;
+		this.nullValue = nullValue;
+		this.values = values;
+	}
+
 	// MODIFIED (generator project): Add deep-copy and blank-grid helpers while retaining
 	// both legacy constructors and public raster fields.
 	public Layer copy() {

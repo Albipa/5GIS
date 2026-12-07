@@ -8,7 +8,8 @@ import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
-import java.awt.image.WritableRaster;
+import java.awt.image.DataBufferInt;
+import java.util.BitSet;
 import java.util.List;
 import javax.swing.BorderFactory;
 import javax.swing.JPanel;
@@ -18,6 +19,8 @@ import kth.gis5g.view.ColorRamp;
 /** Draws a raster layer and the station locations on top of it. */
 public class MapPanel extends JPanel {
 
+    static final int MAX_PREVIEW_WIDTH = 1600;
+    static final int MAX_PREVIEW_HEIGHT = 1200;
     static final Color COVERED_HOUSE_COLOR = new Color(0x238B79);
     static final Color COVERED_ROAD_COLOR = new Color(0x66BB6A);
     static final Color UNCOVERED_COLOR = new Color(0xA8A8A8);
@@ -49,51 +52,90 @@ public class MapPanel extends JPanel {
         if (rows == 0 || cols == 0) {
             return null;
         }
-
-        se.kth.ag2411.mapalgebra.Layer raster = new se.kth.ag2411.mapalgebra.Layer(
-                layer.getName(), rows, cols,
-                new double[]{0, 0}, layer.getCellSize(), layer.getNoData());
+        double minimum = Double.POSITIVE_INFINITY;
+        double maximum = Double.NEGATIVE_INFINITY;
         for (int row = 0; row < rows; row++) {
             for (int col = 0; col < cols; col++) {
-                raster.values[row][col] = layer.getValue(row, col);
+                double value = layer.getValue(row, col);
+                if (Double.isFinite(value) && value != layer.getNoData() && value > 0) {
+                    minimum = Math.min(minimum, value);
+                    maximum = Math.max(maximum, value);
+                }
             }
         }
-        return ColorRamp.forRaster(raster).render(raster);
+        ColorRamp ramp = minimum == Double.POSITIVE_INFINITY
+                ? new ColorRamp(0, 0) : new ColorRamp(minimum, maximum);
+        int[] dimensions = previewDimensions(cols, rows);
+        BufferedImage image = new BufferedImage(dimensions[0], dimensions[1], BufferedImage.TYPE_INT_ARGB);
+        int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        for (int row = 0; row < dimensions[1]; row++) {
+            int sourceRow = Math.min(rows - 1, (int) ((row + 0.5) * rows / dimensions[1]));
+            for (int col = 0; col < dimensions[0]; col++) {
+                int sourceCol = Math.min(cols - 1, (int) ((col + 0.5) * cols / dimensions[0]));
+                pixels[row * dimensions[0] + col] =
+                        ramp.argbForValue(layer.getValue(sourceRow, sourceCol), layer.getNoData());
+            }
+        }
+        return image;
     }
 
-    static BufferedImage renderCoverage(BufferedImage elevationImage, Layer elevation, Layer coverage) {
-        if (elevationImage == null) {
+    static BufferedImage renderCoverage(Layer elevation, BitSet covered, int width, int height) {
+        if (elevation == null || covered == null || width <= 0 || height <= 0) {
             return null;
         }
 
-        int cols = elevationImage.getWidth();
-        int rows = elevationImage.getHeight();
-        BufferedImage image = new BufferedImage(cols, rows, BufferedImage.TYPE_INT_ARGB);
-        WritableRaster elevationRaster = elevationImage.getRaster();
-        WritableRaster coverageRaster = image.getRaster();
-        int[] pixels = new int[cols];
+        int rows = elevation.getNRows();
+        int cols = elevation.getNCols();
+        int[] dimensions = previewDimensions(cols, rows);
+        int imageWidth = Math.min(width, dimensions[0]);
+        int imageHeight = Math.min(height, dimensions[1]);
+        BufferedImage image = new BufferedImage(imageWidth, imageHeight, BufferedImage.TYPE_INT_ARGB);
+        int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+        double minimum = Double.POSITIVE_INFINITY;
+        double maximum = Double.NEGATIVE_INFINITY;
         for (int row = 0; row < rows; row++) {
-            elevationRaster.getDataElements(0, row, cols, 1, pixels);
             for (int col = 0; col < cols; col++) {
-                if (pixels[col] == 0) {
+                double value = elevation.getValue(row, col);
+                if (Double.isFinite(value) && value != elevation.getNoData() && value > 0) {
+                    minimum = Math.min(minimum, value);
+                    maximum = Math.max(maximum, value);
+                }
+            }
+        }
+        ColorRamp ramp = minimum == Double.POSITIVE_INFINITY
+                ? new ColorRamp(0, 0) : new ColorRamp(minimum, maximum);
+        for (int row = 0; row < imageHeight; row++) {
+            int sourceRow = Math.min(rows - 1, (int) ((row + 0.5) * rows / imageHeight));
+            for (int col = 0; col < imageWidth; col++) {
+                int sourceCol = Math.min(cols - 1, (int) ((col + 0.5) * cols / imageWidth));
+                int cell = sourceRow * cols + sourceCol;
+                int elevationPixel = ramp.argbForValue(
+                        elevation.getValue(sourceRow, sourceCol), elevation.getNoData());
+                if ((elevationPixel >>> 24) == 0) {
                     continue;
                 }
                 Color base;
-                if (coverage.getValue(row, col) != 1) {
+                if (!covered.get(cell)) {
                     base = UNCOVERED_COLOR;
                 } else {
-                    base = elevation.getValue(row, col) > 0
+                    base = elevation.getValue(sourceRow, sourceCol) > 0
                             ? COVERED_HOUSE_COLOR : COVERED_ROAD_COLOR;
                 }
-                int shade = ((pixels[col] & 0xFF) - 128) / 5;
+                int shade = ((elevationPixel & 0xFF) - 128) / 5;
                 int red = base.getRed() + shade;
                 int green = base.getGreen() + shade;
                 int blue = base.getBlue() + shade;
-                pixels[col] = 0xFF000000 | (red << 16) | (green << 8) | blue;
+                pixels[row * imageWidth + col] = 0xFF000000 | (red << 16) | (green << 8) | blue;
             }
-            coverageRaster.setDataElements(0, row, cols, 1, pixels);
         }
         return image;
+    }
+
+    private static int[] previewDimensions(int width, int height) {
+        double scale = Math.min(1.0, Math.min(
+                (double) MAX_PREVIEW_WIDTH / width, (double) MAX_PREVIEW_HEIGHT / height));
+        return new int[]{Math.max(1, (int) Math.round(width * scale)),
+                Math.max(1, (int) Math.round(height * scale))};
     }
 
     @Override

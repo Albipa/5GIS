@@ -77,10 +77,27 @@ public final class RasterView extends MapPanel {
     }
 
     public void setRaster(Raster raster) {
+        Raster checkedRaster = requireRaster(raster);
+        ColorRamp ramp = ColorRamp.forRaster(checkedRaster);
+        setRaster(checkedRaster, ramp, ramp.render(checkedRaster));
+    }
+
+    public void setRaster(Raster raster, BufferedImage displayImage) {
+        Raster checkedRaster = requireRaster(raster);
+        if (displayImage == null) {
+            throw new IllegalArgumentException("Display image must not be null");
+        }
+        setRaster(checkedRaster, null, displayImage);
+    }
+
+    private void setRaster(Raster raster, ColorRamp ramp, BufferedImage displayImage) {
         cancelPendingClick();
-        this.raster = requireRaster(raster);
-        this.colorRamp = ColorRamp.forRaster(raster);
-        this.cityImage = colorRamp.render(raster);
+        if (displayImage.getWidth() <= 0 || displayImage.getHeight() <= 0) {
+            throw new IllegalArgumentException("Display image must have positive dimensions");
+        }
+        this.raster = raster;
+        this.colorRamp = ramp;
+        this.cityImage = displayImage;
         this.image = cityImage;
         this.overlays = List.of();
         this.overlayImages = List.of();
@@ -101,8 +118,8 @@ public final class RasterView extends MapPanel {
         if (raster == null) {
             throw new IllegalStateException("A city raster is required before setting a display image");
         }
-        if (image.getWidth() != raster.nCols || image.getHeight() != raster.nRows) {
-            throw new IllegalArgumentException("Display image must match the raster dimensions");
+        if (image.getWidth() <= 0 || image.getHeight() <= 0) {
+            throw new IllegalArgumentException("Display image must have positive dimensions");
         }
         cityImage = image;
         this.image = image;
@@ -238,6 +255,9 @@ public final class RasterView extends MapPanel {
             drawRadiusCircles(g);
             drawMarkers(g);
             if (legendVisible) {
+                if (colorRamp == null) {
+                    colorRamp = ColorRamp.forRaster(raster);
+                }
                 drawLegend(g);
             }
             drawScaleBar(g);
@@ -359,7 +379,8 @@ public final class RasterView extends MapPanel {
     private void drawImage(Graphics2D g, BufferedImage image) {
         AffineTransform transform = new AffineTransform();
         transform.translate(offsetX, offsetY);
-        transform.scale(zoom, zoom);
+        transform.scale(raster.nCols * zoom / image.getWidth(),
+                raster.nRows * zoom / image.getHeight());
         g.drawImage(image, transform, this);
     }
 

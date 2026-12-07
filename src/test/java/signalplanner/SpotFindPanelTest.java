@@ -11,8 +11,11 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.io.BufferedWriter;
+import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.BitSet;
 import java.util.List;
 
 import javax.imageio.ImageIO;
@@ -85,6 +88,38 @@ class SpotFindPanelTest {
     }
 
     @Test
+    void largeElevationPreviewIsDownscaledToDisplayDimensions() {
+        se.kth.ag2411.mapalgebra.Layer source = new se.kth.ag2411.mapalgebra.Layer(
+                "elevation", 1500, 2000, new double[]{0, 0}, 1, -9999);
+        Layer elevation = new Layer(Raster.fromLayer(source));
+
+        BufferedImage preview = MapPanel.renderElevation(elevation);
+
+        assertEquals(MapPanel.MAX_PREVIEW_WIDTH, preview.getWidth());
+        assertEquals(MapPanel.MAX_PREVIEW_HEIGHT, preview.getHeight());
+    }
+
+    @Test
+    void coverageGridIsWrittenIncrementallyWithExpectedAsciiGridValues() throws Exception {
+        se.kth.ag2411.mapalgebra.Layer source = new se.kth.ag2411.mapalgebra.Layer(
+                "elevation", 2, 2, new double[]{0, 0}, 1, -9999);
+        source.values[0][0] = -9999;
+        Layer elevation = new Layer(Raster.fromLayer(source));
+        BitSet coverage = new BitSet(4);
+        coverage.set(1);
+        coverage.set(2);
+        StringWriter output = new StringWriter();
+        BufferedWriter writer = new BufferedWriter(output);
+
+        SpotFindPanel.writeCoverageGrid(writer, elevation, coverage);
+        writer.flush();
+
+        String newline = System.lineSeparator();
+        assertEquals(String.join(newline, "ncols 2", "nrows 2", "xllcorner 0.0", "yllcorner 0.0",
+                "cellsize 1.0", "NODATA_value -9999.0", "-9999.0 1", "1 0", ""), output.toString());
+    }
+
+    @Test
     void coveredHousesAndRoadsUseDistinctTealGreenColors() {
         CityParams params = new CityParams(2, 1, 1, 1, 0, 1,
                 CityParams.SeedStyle.JITTERED_GRID, 0, 0, 0, false,
@@ -92,17 +127,13 @@ class SpotFindPanelTest {
         Layer elevation = new Layer(CityGenerator.generate(params, (completed, total) -> { }));
         elevation.setValue(0, 0, 3);
         elevation.setValue(0, 1, 0);
-        Layer coverage = new Layer("coverage", elevation);
-        coverage.setValue(0, 0, 1);
-        coverage.setValue(0, 1, 1);
-        BufferedImage elevationImage = new BufferedImage(2, 1, BufferedImage.TYPE_INT_ARGB);
-        elevationImage.setRGB(0, 0, 0xFF808080);
-        elevationImage.setRGB(1, 0, 0xFF808080);
+        BitSet coverage = new BitSet(2);
+        coverage.set(0, 2);
 
-        BufferedImage rendered = MapPanel.renderCoverage(elevationImage, elevation, coverage);
+        BufferedImage rendered = MapPanel.renderCoverage(elevation, coverage, 2, 1);
 
-        assertEquals(MapPanel.COVERED_HOUSE_COLOR.getRGB(), rendered.getRGB(0, 0));
-        assertEquals(MapPanel.COVERED_ROAD_COLOR.getRGB(), rendered.getRGB(1, 0));
+        assertEquals(colorWithShade(MapPanel.COVERED_HOUSE_COLOR, 8), rendered.getRGB(0, 0));
+        assertEquals(colorWithShade(MapPanel.COVERED_ROAD_COLOR, 4), rendered.getRGB(1, 0));
         assertFalse(MapPanel.COVERED_HOUSE_COLOR.equals(MapPanel.COVERED_ROAD_COLOR));
     }
 
@@ -144,6 +175,13 @@ class SpotFindPanelTest {
             }
         }
         return false;
+    }
+
+    private static int colorWithShade(Color color, int shade) {
+        return 0xFF000000
+                | (color.getRed() + shade) << 16
+                | (color.getGreen() + shade) << 8
+                | (color.getBlue() + shade);
     }
 
     private static RasterView findRasterView(Container container) {

@@ -3,9 +3,11 @@ package signalplanner;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.function.IntConsumer;
 
 /**
  * All siting algorithms: find candidates, compute coverage, select the best K.
@@ -16,6 +18,13 @@ public class SitePlanner {
     record TargetPlan(List<Station> stations, double coveredPercent, boolean targetReached, boolean hasValidCells) {}
 
     private record GreedySelection(List<Station> stations, long coveredCells) {}
+    record OptimizedPlan(List<Station> stations, BitSet coveredMask, double coveredPercent,
+            boolean targetReached, boolean hasValidCells) {}
+
+    @FunctionalInterface
+    interface CancellationCheck {
+        void check();
+    }
 
     private double antennaHeight;
     private double radius;
@@ -73,6 +82,404 @@ public class SitePlanner {
 
     private static boolean isHigher(double neighbor, double height, double noData) {
         return neighbor > height && neighbor != noData;
+    }
+
+    OptimizedPlan planBest(Layer elevation, int k, int stride,
+            CancellationCheck cancellation, IntConsumer progress) {
+        return plan(elevation, k, stride, OptionalLong.empty(), -1, cancellation, progress);
+    }
+
+    OptimizedPlan planForCoverage(Layer elevation, int stride, double targetPercent,
+            CancellationCheck cancellation, IntConsumer progress) {
+        if (!(targetPercent > 0 && targetPercent <= 100)) {
+            throw new IllegalArgumentException("Target coverage must be greater than 0% and at most 100%.");
+        }
+        if ((long) elevation.getNRows() * elevation.getNCols() > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Raster is too large for in-memory coverage indexing");
+        }
+        long validCells = countValidCells(elevation, cancellation);
+        if (validCells == 0) {
+            return new OptimizedPlan(List.of(), new BitSet(), 0, false, false);
+        }
+        long requiredCells = BigDecimal.valueOf(targetPercent).movePointLeft(2)
+                .multiply(BigDecimal.valueOf(validCells)).setScale(0, RoundingMode.CEILING).longValueExact();
+        return plan(elevation, Integer.MAX_VALUE, stride, OptionalLong.of(requiredCells),
+                validCells, cancellation, progress);
+    }
+
+    private OptimizedPlan plan(Layer elevation, int requestedStations, int stride,
+            OptionalLong targetCells, long knownValidCells,
+            CancellationCheck cancellation, IntConsumer progress) {
+        int rows = elevation.getNRows();
+        int cols = elevation.getNCols();
+        long cellCount = (long) rows * cols;
+        if (cellCount > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Raster is too large for in-memory coverage indexing");
+        }
+        if (stride < 1) {
+            throw new IllegalArgumentException("Candidate stride must be at least 1");
+        }
+        int validCount = (int) (knownValidCells >= 0
+                ? knownValidCells : countValidCells(elevation, cancellation));
+        if (validCount == 0) {
+            return new OptimizedPlan(List.of(), new BitSet((int) cellCount), 0, false, false);
+        }
+
+        int candidateCount = countCandidateIndexes(elevation, stride, cancellation, progress);
+        int[] positions = new int[candidateCount];
+        fillCandidateIndexes(elevation, stride, positions, cancellation, progress);
+        if (candidateCount == 0 || requestedStations <= 0) {
+            return new OptimizedPlan(List.of(), new BitSet((int) cellCount), 0,
+                    targetCells.isPresent() && targetCells.getAsLong() == 0, true);
+        }
+
+        double radiusInCells = radius / elevation.getCellSize();
+        int reach = radiusInCells > 0
+                ? (int) Math.min((long) radiusInCells, Math.max(rows, cols))
+                : 0;
+        int windowWidth = (int) Math.min((long) cols, 2L * reach + 1);
+        int windowHeight = (int) Math.min((long) rows, 2L * reach + 1);
+        long scratchCells = (long) windowWidth * windowHeight;
+        if (scratchCells > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Radius window is too large for coverage indexing");
+        }
+        long diskCellCount = Math.min(cellCount, countDiskCells(radiusInCells, reach, cols));
+        BitSet scratch = new BitSet((int) scratchCells);
+        BitSet covered = new BitSet((int) cellCount);
+        int[] gains = new int[candidateCount];
+        for (int candidate = 0; candidate < candidateCount; candidate++) {
+            int position = positions[candidate];
+            gains[candidate] = (int) candidateCoverageUpperBound(position / cols, position % cols,
+                    rows, cols, reach, radiusInCells, diskCellCount);
+        }
+        int[] evaluatedRound = new int[candidateCount];
+        Arrays.fill(evaluatedRound, -1);
+        CandidateHeap heap = new CandidateHeap(positions, gains, cols);
+        for (int candidate = 0; candidate < candidateCount; candidate++) {
+            heap.add(candidate);
+        }
+
+        List<Station> selected = new ArrayList<>(Math.min(requestedStations, candidateCount));
+        long coveredCells = 0;
+        int round = 0;
+        while (round < requestedStations && !heap.isEmpty()
+                && (targetCells.isEmpty() || coveredCells < targetCells.getAsLong())) {
+            checkCancelled(cancellation);
+            int candidate = heap.peek();
+            if (evaluatedRound[candidate] == round) {
+                heap.remove();
+                if (targetCells.isPresent() && gains[candidate] == 0) {
+                    break;
+                }
+                int position = positions[candidate];
+                int row = position / cols;
+                int col = position % cols;
+                Station station = new Station(row, col, elevation.getValue(row, col),
+                        antennaHeight, radius);
+                computeWindow(station, elevation, reach, radiusInCells,
+                        windowWidth, scratch, cancellation);
+                long newlyCovered = addUncoveredCells(scratch, windowWidth, cols,
+                        rowBounds(row, reach, rows), colBounds(col, reach, cols), covered);
+                coveredCells += newlyCovered;
+                selected.add(station);
+                round++;
+                if (progress != null) {
+                    progress.accept(20 + (int) Math.min(75L,
+                            (long) round * 75 / Math.max(1, Math.min(requestedStations, candidateCount))));
+                }
+                continue;
+            }
+
+            heap.remove();
+            int position = positions[candidate];
+            int row = position / cols;
+            int col = position % cols;
+            Station station = new Station(row, col, elevation.getValue(row, col),
+                    antennaHeight, radius);
+            computeWindow(station, elevation, reach, radiusInCells,
+                    windowWidth, scratch, cancellation);
+            int marginalGain = (int) countUncoveredCells(scratch, windowWidth, cols,
+                    rowBounds(row, reach, rows), colBounds(col, reach, cols), covered);
+            gains[candidate] = marginalGain;
+            evaluatedRound[candidate] = round;
+            heap.add(candidate);
+        }
+
+        double coveredPercent = validCount == 0 ? 0 : coveredCells * 100.0 / validCount;
+        boolean targetReached = targetCells.isPresent() && coveredCells >= targetCells.getAsLong();
+        return new OptimizedPlan(List.copyOf(selected), covered, coveredPercent, targetReached, true);
+    }
+
+    private static int countCandidateIndexes(Layer elevation, int stride,
+            CancellationCheck cancellation, IntConsumer progress) {
+        int rows = elevation.getNRows();
+        int cols = elevation.getNCols();
+        int count = 0;
+        for (long rowIndex = 0; rowIndex < rows; rowIndex += stride) {
+            int row = (int) rowIndex;
+            checkCancelled(cancellation);
+            for (long colIndex = 0; colIndex < cols; colIndex += stride) {
+                int col = (int) colIndex;
+                if (isCandidate(elevation, row, col)) {
+                    count++;
+                }
+            }
+            if (progress != null && row % 100 == 0) {
+                progress.accept(5 + (int) ((long) row * 5 / rows));
+            }
+        }
+        return count;
+    }
+
+    private static void fillCandidateIndexes(Layer elevation, int stride, int[] positions,
+            CancellationCheck cancellation, IntConsumer progress) {
+        int rows = elevation.getNRows();
+        int cols = elevation.getNCols();
+        int index = 0;
+        for (long rowIndex = 0; rowIndex < rows; rowIndex += stride) {
+            int row = (int) rowIndex;
+            checkCancelled(cancellation);
+            for (long colIndex = 0; colIndex < cols; colIndex += stride) {
+                int col = (int) colIndex;
+                if (isCandidate(elevation, row, col)) {
+                    positions[index++] = row * cols + col;
+                }
+            }
+            if (progress != null && row % 100 == 0) {
+                progress.accept(10 + (int) ((long) row * 5 / rows));
+            }
+        }
+    }
+
+    private static boolean isCandidate(Layer elevation, int row, int col) {
+        int rows = elevation.getNRows();
+        int cols = elevation.getNCols();
+        double noData = elevation.getNoData();
+        double height = elevation.getValue(row, col);
+        if (!(height > 0) || height == noData || Double.isNaN(height)) {
+            return false;
+        }
+        if (col > 0 && isHigher(elevation.getValue(row, col - 1), height, noData)
+                || col + 1 < cols && isHigher(elevation.getValue(row, col + 1), height, noData)) {
+            return false;
+        }
+        int firstCol = Math.max(0, col - 1);
+        int lastCol = Math.min(cols - 1, col + 1);
+        return (row == 0 || !hasHigherCell(elevation, row - 1, firstCol, lastCol, height, noData))
+                && (row + 1 == rows
+                        || !hasHigherCell(elevation, row + 1, firstCol, lastCol, height, noData));
+    }
+
+    private static void computeWindow(Station station, Layer elevation, int reach,
+            double radiusInCells, int windowWidth, BitSet coverage, CancellationCheck cancellation) {
+        coverage.clear();
+        int rows = elevation.getNRows();
+        int cols = elevation.getNCols();
+        int stationRow = station.getRow();
+        int stationCol = station.getCol();
+        if (stationRow < 0 || stationRow >= rows || stationCol < 0 || stationCol >= cols
+                || !isValidElevation(elevation.getValue(stationRow, stationCol), elevation.getNoData())) {
+            return;
+        }
+        int firstRow = Math.max(0, stationRow - reach);
+        int lastRow = stationRow + Math.min(reach, rows - 1 - stationRow);
+        int firstCol = Math.max(0, stationCol - reach);
+        int lastCol = stationCol + Math.min(reach, cols - 1 - stationCol);
+        double radiusSquared = radiusInCells * radiusInCells;
+        double antennaElevation = station.getAntennaElevation();
+        double noData = elevation.getNoData();
+        for (int row = firstRow; row <= lastRow; row++) {
+            checkCancelled(cancellation);
+            double rowOffset = row - stationRow;
+            double rowDistanceSquared = rowOffset * rowOffset;
+            int localRow = row - firstRow;
+            for (int col = firstCol; col <= lastCol; col++) {
+                double colOffset = col - stationCol;
+                if (rowDistanceSquared + colOffset * colOffset > radiusSquared) {
+                    continue;
+                }
+                double targetElevation = elevation.getValue(row, col);
+                if (isValidElevation(targetElevation, noData)
+                        && hasLineOfSight(elevation, noData, stationRow, stationCol,
+                                antennaElevation, row, col, targetElevation)) {
+                    coverage.set(localRow * windowWidth + col - firstCol);
+                }
+            }
+        }
+    }
+
+    private static long countDiskCells(double radiusInCells, int reach, int maximumHalfWidth) {
+        long count = 0;
+        double radiusSquared = radiusInCells * radiusInCells;
+        for (int rowOffset = 0; rowOffset <= reach; rowOffset++) {
+            int halfWidth = radiusHalfWidth(rowOffset, radiusSquared, maximumHalfWidth);
+            if (halfWidth < 0) {
+                continue;
+            }
+            long rowCells = 2L * halfWidth + 1;
+            count += rowOffset == 0 ? rowCells : 2 * rowCells;
+        }
+        return count;
+    }
+
+    private static long candidateCoverageUpperBound(int row, int col, int rows, int cols,
+            int reach, double radiusInCells, long diskCellCount) {
+        if (reach <= row && row + (long) reach < rows
+                && reach <= col && col + (long) reach < cols) {
+            return diskCellCount;
+        }
+        double radiusSquared = radiusInCells * radiusInCells;
+        int firstRow = Math.max(0, row - reach);
+        int lastRow = row + Math.min(reach, rows - 1 - row);
+        long count = 0;
+        for (int targetRow = firstRow; targetRow <= lastRow; targetRow++) {
+            int rowOffset = Math.abs(targetRow - row);
+            int halfWidth = radiusHalfWidth(rowOffset, radiusSquared, cols);
+            if (halfWidth < 0) {
+                continue;
+            }
+            int firstCol = (int) Math.max(0L, (long) col - halfWidth);
+            int lastCol = (int) Math.min(cols - 1L, (long) col + halfWidth);
+            count += lastCol - firstCol + 1L;
+        }
+        return count;
+    }
+
+    private static int radiusHalfWidth(int rowOffset, double radiusSquared, int maximumHalfWidth) {
+        double remainingSquared = radiusSquared - (double) rowOffset * rowOffset;
+        if (remainingSquared < 0) {
+            return -1;
+        }
+        return (int) Math.min(maximumHalfWidth, Math.floor(Math.sqrt(remainingSquared)));
+    }
+
+    private static long countUncoveredCells(BitSet localCoverage, int windowWidth, int rasterWidth,
+            int firstRow, int firstCol, BitSet covered) {
+        long count = 0;
+        for (int localIndex = localCoverage.nextSetBit(0); localIndex >= 0;
+                localIndex = localCoverage.nextSetBit(localIndex + 1)) {
+            int row = firstRow + localIndex / windowWidth;
+            int col = firstCol + localIndex % windowWidth;
+            if (!covered.get(row * rasterWidth + col)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static long addUncoveredCells(BitSet localCoverage, int windowWidth, int rasterWidth,
+            int firstRow, int firstCol, BitSet covered) {
+        long count = 0;
+        for (int localIndex = localCoverage.nextSetBit(0); localIndex >= 0;
+                localIndex = localCoverage.nextSetBit(localIndex + 1)) {
+            int row = firstRow + localIndex / windowWidth;
+            int col = firstCol + localIndex % windowWidth;
+            int globalIndex = row * rasterWidth + col;
+            if (!covered.get(globalIndex)) {
+                covered.set(globalIndex);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int rowBounds(int row, int reach, int rows) {
+        return Math.max(0, row - reach);
+    }
+
+    private static int colBounds(int col, int reach, int cols) {
+        return Math.max(0, col - reach);
+    }
+
+    private static long countValidCells(Layer elevation, CancellationCheck cancellation) {
+        long count = 0;
+        double noData = elevation.getNoData();
+        for (int row = 0; row < elevation.getNRows(); row++) {
+            checkCancelled(cancellation);
+            for (int col = 0; col < elevation.getNCols(); col++) {
+                if (isValidElevation(elevation.getValue(row, col), noData)) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    private static void checkCancelled(CancellationCheck cancellation) {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new java.util.concurrent.CancellationException("SpotFind planning was cancelled");
+        }
+        if (cancellation != null) {
+            cancellation.check();
+        }
+    }
+
+    private static final class CandidateHeap {
+        private final int[] heap;
+        private final int[] positions;
+        private final int[] gains;
+        private final int cols;
+        private int size;
+
+        CandidateHeap(int[] positions, int[] gains, int cols) {
+            heap = new int[positions.length];
+            this.positions = positions;
+            this.gains = gains;
+            this.cols = cols;
+        }
+
+        boolean isEmpty() {
+            return size == 0;
+        }
+
+        int peek() {
+            return heap[0];
+        }
+
+        void add(int candidate) {
+            int index = size++;
+            while (index > 0) {
+                int parent = (index - 1) / 2;
+                if (!comesBefore(candidate, heap[parent])) {
+                    break;
+                }
+                heap[index] = heap[parent];
+                index = parent;
+            }
+            heap[index] = candidate;
+        }
+
+        int remove() {
+            int top = heap[0];
+            int replacement = heap[--size];
+            if (size > 0) {
+                int index = 0;
+                while (true) {
+                    int left = index * 2 + 1;
+                    if (left >= size) {
+                        break;
+                    }
+                    int right = left + 1;
+                    int child = right < size && comesBefore(heap[right], heap[left]) ? right : left;
+                    if (!comesBefore(heap[child], replacement)) {
+                        break;
+                    }
+                    heap[index] = heap[child];
+                    index = child;
+                }
+                heap[index] = replacement;
+            }
+            return top;
+        }
+
+        private boolean comesBefore(int first, int second) {
+            if (gains[first] != gains[second]) {
+                return gains[first] > gains[second];
+            }
+            return positions[first] / cols < positions[second] / cols
+                    || positions[first] / cols == positions[second] / cols
+                    && positions[first] % cols < positions[second] % cols;
+        }
     }
 
     /** Step 2: line-of-sight coverage for one station; fills station.coverage. */
