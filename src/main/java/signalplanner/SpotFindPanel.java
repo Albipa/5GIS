@@ -30,6 +30,7 @@ import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 import kth.gis5g.generator.Raster;
+import kth.gis5g.view.RasterView;
 
 /** SpotFind workspace for loading rasters, planning sites and exporting results. */
 public final class SpotFindPanel extends JPanel {
@@ -45,7 +46,7 @@ public final class SpotFindPanel extends JPanel {
     private BufferedImage elevationImage;
     private BufferedImage coverageImage;
 
-    private final MapPanel mapPanel = new MapPanel();
+    private final RasterView mapPanel = new RasterView();
     private JPanel mapView;
     private final JToggleButton elevationView = new JToggleButton("Elevation", true);
     private final JToggleButton coverageView = new JToggleButton("Coverage");
@@ -121,6 +122,7 @@ public final class SpotFindPanel extends JPanel {
     }
 
     private JPanel createMapView() {
+        mapPanel.setLegendVisible(false);
         ButtonGroup views = new ButtonGroup();
         views.add(elevationView);
         views.add(coverageView);
@@ -170,8 +172,19 @@ public final class SpotFindPanel extends JPanel {
     }
 
     private void updateMapView() {
+        if (elevation == null) {
+            return;
+        }
         boolean showCoverage = coverageView.isSelected();
-        mapPanel.showMap(showCoverage ? coverageImage : elevationImage, showCoverage ? selected : List.of());
+        mapPanel.setDisplayImage(showCoverage ? coverageImage : elevationImage);
+        mapPanel.setMarkers(showCoverage
+                ? selected.stream().map(station -> new RasterView.MarkerPoint(
+                        station.getRow(), station.getCol(), "", MapPanel.STATION_COLOR)).toList()
+                : List.of());
+        mapPanel.setRadiusCircles(showCoverage
+                ? selected.stream().map(station -> new RasterView.RadiusCircle(
+                        station.getRow(), station.getCol(), station.getRadius(), MapPanel.STATION_COLOR)).toList()
+                : List.of());
         legendLayout.show(mapLegend, showCoverage ? "Coverage" : "Elevation");
     }
 
@@ -191,6 +204,7 @@ public final class SpotFindPanel extends JPanel {
     private void setElevation(Layer input, boolean fromCity) {
         elevationImage = MapPanel.renderElevation(input);
         elevation = input;
+        mapPanel.setRaster(toRaster(input));
         saveImageButton.setEnabled(elevationImage != null);
         usingCityRaster = fromCity;
         coverage = null;
@@ -202,6 +216,27 @@ public final class SpotFindPanel extends JPanel {
         mapLegend.setVisible(true);
         updateMapView();
         updateCityRasterButton();
+    }
+
+    private static Raster toRaster(Layer source) {
+        int rows = source.getNRows();
+        int columns = source.getNCols();
+        double cellSize = source.getCellSize();
+        if (rows <= 0 || columns <= 0) {
+            throw new IllegalArgumentException("Elevation raster must have positive dimensions");
+        }
+        double[] origin = {
+                source.getX(0) - cellSize / 2,
+                source.getY(rows - 1) - cellSize / 2
+        };
+        se.kth.ag2411.mapalgebra.Layer rasterLayer = new se.kth.ag2411.mapalgebra.Layer(
+                source.getName(), rows, columns, origin, cellSize, source.getNoData());
+        for (int row = 0; row < rows; row++) {
+            for (int column = 0; column < columns; column++) {
+                rasterLayer.values[row][column] = source.getValue(row, column);
+            }
+        }
+        return Raster.fromLayer(rasterLayer);
     }
 
     private void updateCityRasterButton() {

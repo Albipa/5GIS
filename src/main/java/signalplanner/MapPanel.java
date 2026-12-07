@@ -1,10 +1,12 @@
 package signalplanner;
 
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Insets;
 import java.awt.RenderingHints;
+import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.WritableRaster;
 import java.util.List;
@@ -23,15 +25,20 @@ public class MapPanel extends JPanel {
 
     private BufferedImage layerImage;
     private List<Station> stations = List.of();
+    private double cellSize = 1;
 
     public MapPanel() {
         setBackground(new Color(0xF5F7FA));
         setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
     }
 
-    void showMap(BufferedImage image, List<Station> stations) {
+    void showMap(BufferedImage image, List<Station> stations, double cellSize) {
+        if (!Double.isFinite(cellSize) || cellSize <= 0) {
+            throw new IllegalArgumentException("Cell size must be finite and positive");
+        }
         layerImage = image;
         this.stations = stations;
+        this.cellSize = cellSize;
         repaint();
     }
 
@@ -111,13 +118,30 @@ public class MapPanel extends JPanel {
 
         double cellWidth = (double) width / cols;
         double cellHeight = (double) height / rows;
+        double mapScale = Math.min(cellWidth, cellHeight);
         mapGraphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         for (Station station : stations) {
             int x = left + (int) ((station.getCol() + 0.5) * cellWidth);
             int y = top + (int) ((station.getRow() + 0.5) * cellHeight);
+            drawStationRadius(mapGraphics, station, x, y, mapScale);
             drawStation(mapGraphics, x, y);
         }
         mapGraphics.dispose();
+    }
+
+    private void drawStationRadius(Graphics2D graphics, Station station, int x, int y, double mapScale) {
+        if (!Double.isFinite(station.getRadius()) || station.getRadius() <= 0) {
+            return;
+        }
+        double radiusPixels = station.getRadius() / cellSize * mapScale;
+        Ellipse2D circle = new Ellipse2D.Double(
+                x - radiusPixels, y - radiusPixels, radiusPixels * 2, radiusPixels * 2);
+        graphics.setStroke(new BasicStroke(3));
+        graphics.setColor(Color.WHITE);
+        graphics.draw(circle);
+        graphics.setStroke(new BasicStroke(1));
+        graphics.setColor(STATION_COLOR);
+        graphics.draw(circle);
     }
 
     private static void drawStation(Graphics graphics, int x, int y) {

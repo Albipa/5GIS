@@ -14,6 +14,8 @@ import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.awt.event.MouseWheelListener;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,8 +39,10 @@ public final class RasterView extends MapPanel {
     private List<OverlayLayer> overlays = List.of();
     private List<BufferedImage> overlayImages = List.of();
     private List<MarkerPoint> markers = List.of();
+    private List<RadiusCircle> radiusCircles = List.of();
     private CellClickListener cellClickListener;
     private CellHoverListener cellHoverListener;
+    private boolean legendVisible = true;
     private double zoom;
     private double offsetX;
     private double offsetY;
@@ -81,12 +85,33 @@ public final class RasterView extends MapPanel {
         this.overlays = List.of();
         this.overlayImages = List.of();
         this.markers = List.of();
+        this.radiusCircles = List.of();
         this.zoom = 0;
         repaint();
     }
 
     public Raster getRaster() {
         return raster;
+    }
+
+    public void setDisplayImage(BufferedImage image) {
+        if (image == null) {
+            throw new IllegalArgumentException("Display image must not be null");
+        }
+        if (raster == null) {
+            throw new IllegalStateException("A city raster is required before setting a display image");
+        }
+        if (image.getWidth() != raster.nCols || image.getHeight() != raster.nRows) {
+            throw new IllegalArgumentException("Display image must match the raster dimensions");
+        }
+        cityImage = image;
+        this.image = image;
+        repaint();
+    }
+
+    public void setLegendVisible(boolean visible) {
+        legendVisible = visible;
+        repaint();
     }
 
     public void setColorRamp(ColorRamp colorRamp) {
@@ -144,6 +169,22 @@ public final class RasterView extends MapPanel {
         repaint();
     }
 
+    public void setRadiusCircles(List<RadiusCircle> radiusCircles) {
+        if (radiusCircles == null) {
+            throw new IllegalArgumentException("Radius circle list must not be null");
+        }
+        if (raster == null) {
+            throw new IllegalStateException("A city raster is required before setting radius circles");
+        }
+        for (RadiusCircle circle : radiusCircles) {
+            if (circle == null || circle.row() >= raster.nRows || circle.col() >= raster.nCols) {
+                throw new IllegalArgumentException("Radius circles must be non-null and within the raster");
+            }
+        }
+        this.radiusCircles = List.copyOf(radiusCircles);
+        repaint();
+    }
+
     public void setCellClickListener(CellClickListener listener) {
         this.cellClickListener = listener;
     }
@@ -194,8 +235,11 @@ public final class RasterView extends MapPanel {
             for (BufferedImage overlay : overlayImages) {
                 drawImage(g, overlay);
             }
+            drawRadiusCircles(g);
             drawMarkers(g);
-            drawLegend(g);
+            if (legendVisible) {
+                drawLegend(g);
+            }
             drawScaleBar(g);
             drawNorthArrow(g);
         } finally {
@@ -331,6 +375,29 @@ public final class RasterView extends MapPanel {
                 g.setColor(Color.BLACK);
                 g.drawString(marker.label(), x + 8, y - 6);
             }
+        }
+    }
+
+    private void drawRadiusCircles(Graphics2D g) {
+        Graphics2D clipped = (Graphics2D) g.create();
+        try {
+            clipped.clip(new Rectangle2D.Double(
+                    offsetX, offsetY, raster.nCols * zoom, raster.nRows * zoom));
+            for (RadiusCircle circle : radiusCircles) {
+                int x = (int) Math.round(offsetX + (circle.col() + 0.5) * zoom);
+                int y = (int) Math.round(offsetY + (circle.row() + 0.5) * zoom);
+                double radiusPixels = circle.radiusMetres() / raster.resolution * zoom;
+                Ellipse2D outline = new Ellipse2D.Double(
+                        x - radiusPixels, y - radiusPixels, radiusPixels * 2, radiusPixels * 2);
+                clipped.setStroke(new BasicStroke(3));
+                clipped.setColor(Color.WHITE);
+                clipped.draw(outline);
+                clipped.setStroke(new BasicStroke(1));
+                clipped.setColor(circle.color());
+                clipped.draw(outline);
+            }
+        } finally {
+            clipped.dispose();
         }
     }
 
@@ -482,6 +549,18 @@ public final class RasterView extends MapPanel {
             }
             Objects.requireNonNull(label, "Marker label must not be null");
             Objects.requireNonNull(color, "Marker color must not be null");
+        }
+    }
+
+    public record RadiusCircle(int row, int col, double radiusMetres, Color color) {
+        public RadiusCircle {
+            if (row < 0 || col < 0) {
+                throw new IllegalArgumentException("Radius circle row and column must not be negative");
+            }
+            if (!Double.isFinite(radiusMetres) || radiusMetres < 0) {
+                throw new IllegalArgumentException("Radius must be finite and non-negative");
+            }
+            Objects.requireNonNull(color, "Radius circle color must not be null");
         }
     }
 

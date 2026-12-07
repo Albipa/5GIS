@@ -1,6 +1,7 @@
 package kth.gis5g.view;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,6 +47,7 @@ class RasterViewTest {
         RasterView view = new RasterView(city);
         view.setSize(400, 300);
         view.setMarkers(List.of(new RasterView.MarkerPoint(1, 1, "tower", Color.BLUE)));
+        view.setRadiusCircles(List.of(new RasterView.RadiusCircle(1, 1, 1, Color.ORANGE)));
         Layer coverage = new Layer("coverage", city.nRows, city.nCols,
                 city.origin, city.resolution, -9999);
         coverage.values[1][1] = 1;
@@ -61,6 +63,25 @@ class RasterViewTest {
 
         assertEquals(1, view.getOverlays().size());
         assertNotEquals(0, canvas.getRGB(200, 150));
+        assertTrue(hasCircleColorNearRadius(canvas, 167, 117, 66, Color.ORANGE));
+    }
+
+    @Test
+    void clipsRadiusCirclesToRasterBounds() {
+        RasterView view = new RasterView(cityRaster());
+        view.setSize(400, 300);
+        view.setRadiusCircles(List.of(new RasterView.RadiusCircle(2, 0, 1, Color.MAGENTA)));
+        BufferedImage canvas = new BufferedImage(400, 300, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = canvas.createGraphics();
+        try {
+            view.paint(graphics);
+        } finally {
+            graphics.dispose();
+        }
+
+        assertTrue(hasCircleColorNearRadius(canvas, 101, 183, 66, Color.MAGENTA));
+        assertFalse(hasColorOutsideRaster(canvas, 68, 18, 332, 282),
+                "The radius outline must not draw outside the raster bounds");
     }
 
     @Test
@@ -162,5 +183,36 @@ class RasterViewTest {
                 CityParams.SeedStyle.JITTERED_GRID, 0, 0, 0, false,
                 CityParams.HeightMode.CONSTANT, 6, 0, 0, 3, 12);
         return CityGenerator.generate(params, (done, total) -> { });
+    }
+
+    private static boolean hasCircleColorNearRadius(
+            BufferedImage image, int centerX, int centerY, int radius, Color target) {
+        for (int y = centerY - 2; y <= centerY + 2; y++) {
+            for (int x = centerX + radius - 2; x <= centerX + radius + 2; x++) {
+                Color pixel = new Color(image.getRGB(x, y), true);
+                if (Math.abs(pixel.getRed() - target.getRed()) < 50
+                        && Math.abs(pixel.getGreen() - target.getGreen()) < 50
+                        && Math.abs(pixel.getBlue() - target.getBlue()) < 50) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasColorOutsideRaster(
+            BufferedImage image, int left, int top, int right, int bottom) {
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if (x >= left && x < right && y >= top && y < bottom) {
+                    continue;
+                }
+                Color pixel = new Color(image.getRGB(x, y), true);
+                if (pixel.getRed() > 195 && pixel.getGreen() < 80 && pixel.getBlue() > 195) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }
