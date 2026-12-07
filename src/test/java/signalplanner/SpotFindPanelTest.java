@@ -17,8 +17,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.BitSet;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 import javax.imageio.ImageIO;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 
 import org.junit.jupiter.api.Test;
@@ -45,12 +51,51 @@ class SpotFindPanelTest {
         SwingUtilities.invokeAndWait(() -> {
             SpotFindPanel panel = new SpotFindPanel();
             panel.setCityRaster(raster);
-            view[0] = findRasterView(panel);
+            view[0] = findComponent(panel, RasterView.class, rasterView -> true);
         });
 
         assertNotNull(view[0]);
         assertEquals(raster.nRows, view[0].getRaster().nRows);
         assertEquals(raster.nCols, view[0].getRaster().nCols);
+    }
+
+    @Test
+    void runCalculatesCoverageForStationsImportedIntoTheActiveRaster() throws Exception {
+        var source = new se.kth.ag2411.mapalgebra.Layer(
+                "elevation", 1, 4, new double[]{0, 0}, 1, -9999);
+        Path csv = Files.writeString(tempDir.resolve("stations.csv"), "row,col\n0,1\n");
+        CountDownLatch resultReady = new CountDownLatch(1);
+        SpotFindPanel[] panels = new SpotFindPanel[1];
+
+        SwingUtilities.invokeAndWait(() -> {
+            SpotFindPanel panel = new SpotFindPanel();
+            panels[0] = panel;
+            panel.setCityRaster(Raster.fromLayer(source));
+            try {
+                panel.importStations(csv);
+            } catch (java.io.IOException ex) {
+                throw new AssertionError(ex);
+            }
+            JToggleButton coverage = findComponent(panel, JToggleButton.class,
+                    button -> "Coverage".equals(button.getText()));
+            coverage.addPropertyChangeListener("enabled", event -> {
+                if (Boolean.TRUE.equals(event.getNewValue())) {
+                    resultReady.countDown();
+                }
+            });
+            findComponent(panel, JButton.class, button -> "Run".equals(button.getText())).doClick();
+        });
+
+        assertTrue(resultReady.await(10, TimeUnit.SECONDS));
+        SwingUtilities.invokeAndWait(() -> {
+            SpotFindPanel panel = panels[0];
+            assertNotNull(findComponent(panel, JLabel.class,
+                    label -> "Coverage 100.0%   |   Stations 1 (1 imported, 0 new)".equals(label.getText())));
+            panel.setCityRaster(Raster.fromLayer(source));
+            JButton clear = findComponent(panel, JButton.class,
+                    button -> "Clear imported stations".equals(button.getText()));
+            assertFalse(clear.isEnabled());
+        });
     }
 
     @Test
@@ -184,13 +229,13 @@ class SpotFindPanelTest {
                 | (color.getBlue() + shade);
     }
 
-    private static RasterView findRasterView(Container container) {
+    private static <T extends Component> T findComponent(Container container, Class<T> type, Predicate<T> matches) {
         for (Component component : container.getComponents()) {
-            if (component instanceof RasterView rasterView) {
-                return rasterView;
+            if (type.isInstance(component) && matches.test(type.cast(component))) {
+                return type.cast(component);
             }
             if (component instanceof Container child) {
-                RasterView found = findRasterView(child);
+                T found = findComponent(child, type, matches);
                 if (found != null) {
                     return found;
                 }

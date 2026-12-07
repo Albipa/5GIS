@@ -90,3 +90,26 @@ as the `city` layer. A neighboring `.properties` file is optional; when it conta
 available parameters, those values are restored in the Generator panel. **Export
 Image** writes the current raster-view component as PNG, including its current zoom,
 overlays, markers, legend, scale bar, and north arrow.
+
+## SpotFind station CSV
+
+Open a raster or generate a city before choosing **Import stations** in SpotFind.
+The UTF-8 CSV needs a header with either `row,col` (zero-based from the top-left
+cell) or `x,y` (in the raster's coordinate system). When both pairs are present,
+SpotFind uses `x,y`. A point is placed in the cell that contains it. Each station
+needs a distinct cell with valid elevation. SpotFind uses the current raster's
+surface height and the radius in the panel. An optional `antenna_height` column
+overrides the panel's antenna height for that station.
+
+```csv
+row,col,antenna_height
+3,4,12
+8,15,
+```
+
+In **Fixed station count**, K is the number of new stations to add. Set it to 0
+to calculate the imported stations' coverage alone. In **Target coverage**,
+SpotFind adds stations when the imported coverage is below the target. Export
+includes the imported and newly selected stations, so its `stations.csv` can be
+imported again. Imports are tied to the active raster, and loading another
+raster clears the imported list.

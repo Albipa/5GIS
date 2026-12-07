@@ -5,8 +5,10 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.function.IntConsumer;
 
 /**
@@ -86,10 +88,20 @@ public class SitePlanner {
 
     OptimizedPlan planBest(Layer elevation, int k, int stride,
             CancellationCheck cancellation, IntConsumer progress) {
-        return plan(elevation, k, stride, OptionalLong.empty(), -1, cancellation, progress);
+        return planBest(elevation, k, stride, List.of(), cancellation, progress);
+    }
+
+    OptimizedPlan planBest(Layer elevation, int k, int stride, List<Station> existingStations,
+            CancellationCheck cancellation, IntConsumer progress) {
+        return plan(elevation, k, stride, existingStations, OptionalLong.empty(), -1, cancellation, progress);
     }
 
     OptimizedPlan planForCoverage(Layer elevation, int stride, double targetPercent,
+            CancellationCheck cancellation, IntConsumer progress) {
+        return planForCoverage(elevation, stride, targetPercent, List.of(), cancellation, progress);
+    }
+
+    OptimizedPlan planForCoverage(Layer elevation, int stride, double targetPercent, List<Station> existingStations,
             CancellationCheck cancellation, IntConsumer progress) {
         if (!(targetPercent > 0 && targetPercent <= 100)) {
             throw new IllegalArgumentException("Target coverage must be greater than 0% and at most 100%.");
@@ -103,12 +115,12 @@ public class SitePlanner {
         }
         long requiredCells = BigDecimal.valueOf(targetPercent).movePointLeft(2)
                 .multiply(BigDecimal.valueOf(validCells)).setScale(0, RoundingMode.CEILING).longValueExact();
-        return plan(elevation, Integer.MAX_VALUE, stride, OptionalLong.of(requiredCells),
+        return plan(elevation, Integer.MAX_VALUE, stride, existingStations, OptionalLong.of(requiredCells),
                 validCells, cancellation, progress);
     }
 
     private OptimizedPlan plan(Layer elevation, int requestedStations, int stride,
-            OptionalLong targetCells, long knownValidCells,
+            List<Station> existingStations, OptionalLong targetCells, long knownValidCells,
             CancellationCheck cancellation, IntConsumer progress) {
         int rows = elevation.getNRows();
         int cols = elevation.getNCols();
@@ -125,27 +137,43 @@ public class SitePlanner {
             return new OptimizedPlan(List.of(), new BitSet((int) cellCount), 0, false, false);
         }
 
-        int candidateCount = countCandidateIndexes(elevation, stride, cancellation, progress);
-        int[] positions = new int[candidateCount];
-        fillCandidateIndexes(elevation, stride, positions, cancellation, progress);
-        if (candidateCount == 0 || requestedStations <= 0) {
-            return new OptimizedPlan(List.of(), new BitSet((int) cellCount), 0,
-                    targetCells.isPresent() && targetCells.getAsLong() == 0, true);
-        }
-
         double radiusInCells = radius / elevation.getCellSize();
-        int reach = radiusInCells > 0
-                ? (int) Math.min((long) radiusInCells, Math.max(rows, cols))
-                : 0;
+        int reach = coverageReach(radiusInCells, rows, cols);
         int windowWidth = (int) Math.min((long) cols, 2L * reach + 1);
         int windowHeight = (int) Math.min((long) rows, 2L * reach + 1);
-        long scratchCells = (long) windowWidth * windowHeight;
-        if (scratchCells > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("Radius window is too large for coverage indexing");
-        }
-        long diskCellCount = Math.min(cellCount, countDiskCells(radiusInCells, reach, cols));
-        BitSet scratch = new BitSet((int) scratchCells);
         BitSet covered = new BitSet((int) cellCount);
+        BitSet scratch = new BitSet(windowWidth * windowHeight);
+        List<Station> selected = new ArrayList<>(existingStations);
+        long coveredCells = 0;
+        for (int i = 0; i < existingStations.size(); i++) {
+            checkCancelled(cancellation);
+            Station station = existingStations.get(i);
+            double stationRadiusInCells = station.getRadius() / elevation.getCellSize();
+            int stationReach = coverageReach(stationRadiusInCells, rows, cols);
+            int stationWindowWidth = (int) Math.min((long) cols, 2L * stationReach + 1);
+            computeWindow(station, elevation, stationReach, stationRadiusInCells,
+                    stationWindowWidth, scratch, cancellation);
+            coveredCells += addUncoveredCells(scratch, stationWindowWidth, cols,
+                    Math.max(0, station.getRow() - stationReach), Math.max(0, station.getCol() - stationReach), covered);
+            if (progress != null) {
+                progress.accept((int) ((i + 1L) * 5 / existingStations.size()));
+            }
+        }
+        long coverageGoal = targetCells.orElse(Long.MAX_VALUE);
+        if (requestedStations <= 0 || coveredCells >= coverageGoal) {
+            return new OptimizedPlan(List.copyOf(selected), covered, coveredCells * 100.0 / validCount,
+                    coveredCells >= coverageGoal, true);
+        }
+
+        Set<Integer> occupied = new HashSet<>();
+        for (Station station : existingStations) {
+            occupied.add(station.getRow() * cols + station.getCol());
+        }
+        int candidateCount = countCandidateIndexes(elevation, stride, occupied, cancellation, progress);
+        int[] positions = new int[candidateCount];
+        fillCandidateIndexes(elevation, stride, occupied, positions, cancellation, progress);
+        long diskCellCount = candidateCount == 0 ? 0
+                : Math.min(cellCount, countDiskCells(radiusInCells, reach, cols));
         int[] gains = new int[candidateCount];
         for (int candidate = 0; candidate < candidateCount; candidate++) {
             int position = positions[candidate];
@@ -159,11 +187,8 @@ public class SitePlanner {
             heap.add(candidate);
         }
 
-        List<Station> selected = new ArrayList<>(Math.min(requestedStations, candidateCount));
-        long coveredCells = 0;
         int round = 0;
-        while (round < requestedStations && !heap.isEmpty()
-                && (targetCells.isEmpty() || coveredCells < targetCells.getAsLong())) {
+        while (round < requestedStations && !heap.isEmpty() && coveredCells < coverageGoal) {
             checkCancelled(cancellation);
             int candidate = heap.peek();
             if (evaluatedRound[candidate] == round) {
@@ -205,12 +230,16 @@ public class SitePlanner {
             heap.add(candidate);
         }
 
-        double coveredPercent = validCount == 0 ? 0 : coveredCells * 100.0 / validCount;
-        boolean targetReached = targetCells.isPresent() && coveredCells >= targetCells.getAsLong();
+        double coveredPercent = coveredCells * 100.0 / validCount;
+        boolean targetReached = coveredCells >= coverageGoal;
         return new OptimizedPlan(List.copyOf(selected), covered, coveredPercent, targetReached, true);
     }
 
-    private static int countCandidateIndexes(Layer elevation, int stride,
+    private static int coverageReach(double radiusInCells, int rows, int cols) {
+        return radiusInCells > 0 ? (int) Math.min((long) radiusInCells, Math.max(rows, cols)) : 0;
+    }
+
+    private static int countCandidateIndexes(Layer elevation, int stride, Set<Integer> occupied,
             CancellationCheck cancellation, IntConsumer progress) {
         int rows = elevation.getNRows();
         int cols = elevation.getNCols();
@@ -220,7 +249,8 @@ public class SitePlanner {
             checkCancelled(cancellation);
             for (long colIndex = 0; colIndex < cols; colIndex += stride) {
                 int col = (int) colIndex;
-                if (isCandidate(elevation, row, col)) {
+                if (isCandidate(elevation, row, col)
+                        && (occupied.isEmpty() || !occupied.contains(row * cols + col))) {
                     count++;
                 }
             }
@@ -231,7 +261,7 @@ public class SitePlanner {
         return count;
     }
 
-    private static void fillCandidateIndexes(Layer elevation, int stride, int[] positions,
+    private static void fillCandidateIndexes(Layer elevation, int stride, Set<Integer> occupied, int[] positions,
             CancellationCheck cancellation, IntConsumer progress) {
         int rows = elevation.getNRows();
         int cols = elevation.getNCols();
@@ -241,7 +271,8 @@ public class SitePlanner {
             checkCancelled(cancellation);
             for (long colIndex = 0; colIndex < cols; colIndex += stride) {
                 int col = (int) colIndex;
-                if (isCandidate(elevation, row, col)) {
+                if (isCandidate(elevation, row, col)
+                        && (occupied.isEmpty() || !occupied.contains(row * cols + col))) {
                     positions[index++] = row * cols + col;
                 }
             }

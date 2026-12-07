@@ -12,6 +12,7 @@ import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +44,7 @@ public final class SpotFindPanel extends JPanel {
     private static final String FIXED_STATION_COUNT = "Fixed station count";
     private static final String TARGET_COVERAGE = "Target coverage";
     private static final String AUTO_STRIDE = "auto";
+    private static final Color IMPORTED_STATION_COLOR = new Color(0x2858BE);
 
     private record PlanningResult(
             List<Station> stations, BitSet coverageMask, BufferedImage coverageImage, String summary) {}
@@ -51,6 +53,7 @@ public final class SpotFindPanel extends JPanel {
     private Raster cityRaster;
     private boolean usingCityRaster = true;
     private BitSet coverageMask;
+    private List<StationCsv.Location> importedStations = List.of();
     private List<Station> selected = List.of();
     private BufferedImage elevationImage;
     private BufferedImage coverageImage;
@@ -61,6 +64,9 @@ public final class SpotFindPanel extends JPanel {
     private final JToggleButton elevationView = new JToggleButton("Elevation", true);
     private final JToggleButton coverageView = new JToggleButton("Coverage");
     private final JLabel resultSummary = new JLabel();
+    private final JLabel importSummary = new JLabel();
+    private final JPanel elevationImportLegend = legendItem("Imported station", IMPORTED_STATION_COLOR);
+    private final JPanel coverageImportLegend = legendItem("Imported station", IMPORTED_STATION_COLOR);
     private final CardLayout legendLayout = new CardLayout();
     private final JPanel mapLegend = new JPanel(legendLayout);
     private final JComboBox<String> planningMode = new JComboBox<>(new String[]{FIXED_STATION_COUNT, TARGET_COVERAGE});
@@ -71,6 +77,8 @@ public final class SpotFindPanel extends JPanel {
     private final JTextField strideField = new JTextField(AUTO_STRIDE, 4);
     private final JButton openButton = new JButton("Open raster");
     private final JButton useCityRasterButton = new JButton("Use city map");
+    private final JButton importStationsButton = new JButton("Import stations...");
+    private final JButton clearStationsButton = new JButton("Clear imported stations");
     private final JButton runButton = new JButton("Run");
     private final JButton exportButton = new JButton("Export");
     private final JButton saveImageButton = new JButton("Save Image...");
@@ -84,6 +92,11 @@ public final class SpotFindPanel extends JPanel {
         useCityRasterButton.setEnabled(false);
         useCityRasterButton.setToolTipText("Use the latest city map from City Generator.");
         useCityRasterButton.addActionListener(e -> useCityRaster());
+        importStationsButton.setEnabled(false);
+        importStationsButton.setToolTipText("Load a CSV with x,y or zero-based row,col columns for the current raster.");
+        importStationsButton.addActionListener(e -> chooseStationCsv());
+        clearStationsButton.setEnabled(false);
+        clearStationsButton.addActionListener(e -> setImportedStations(List.of()));
         runButton.addActionListener(e -> runPlanning());
         exportButton.addActionListener(e -> exportResults());
         saveImageButton.addActionListener(e -> chooseSaveImage());
@@ -95,7 +108,7 @@ public final class SpotFindPanel extends JPanel {
             }
         });
 
-        JPanel controls = new JPanel();
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEADING));
         controls.add(openButton);
         controls.add(useCityRasterButton);
         JLabel modeLabel = new JLabel("Mode");
@@ -104,7 +117,8 @@ public final class SpotFindPanel extends JPanel {
         controls.add(planningMode);
         CardLayout inputLayout = new CardLayout();
         JPanel modeInput = new JPanel(inputLayout);
-        modeInput.add(labeledInput("K", kField), FIXED_STATION_COUNT);
+        modeInput.add(labeledInput("New stations (K)", kField), FIXED_STATION_COUNT);
+        kField.setToolTipText("Set K to 0 to calculate coverage from the imported stations alone.");
         modeInput.add(labeledInput("Target (%)", targetField), TARGET_COVERAGE);
         planningMode.addActionListener(e -> inputLayout.show(modeInput, (String) planningMode.getSelectedItem()));
         controls.add(modeInput);
@@ -121,16 +135,23 @@ public final class SpotFindPanel extends JPanel {
         strideField.setToolTipText("Auto uses stride 1 for small maps, 2 for medium maps, and 4 for large maps.");
         controls.add(strideLabel);
         controls.add(strideField);
-        controls.add(runButton);
-        controls.add(exportButton);
-        controls.add(saveImageButton);
-        controls.add(cancelButton);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEADING));
+        actions.add(importStationsButton);
+        actions.add(clearStationsButton);
+        actions.add(runButton);
+        actions.add(exportButton);
+        actions.add(saveImageButton);
+        actions.add(cancelButton);
+        actions.add(importSummary);
+        JPanel toolbar = new JPanel(new BorderLayout());
+        toolbar.add(controls, BorderLayout.NORTH);
+        toolbar.add(actions, BorderLayout.SOUTH);
 
         planningProgress.setString("Loading... Calculating coverage");
         planningProgress.setStringPainted(true);
         planningProgress.setVisible(false);
 
-        add(controls, BorderLayout.NORTH);
+        add(toolbar, BorderLayout.NORTH);
         mapView = createMapView();
         add(mapView, BorderLayout.CENTER);
         add(planningProgress, BorderLayout.SOUTH);
@@ -166,12 +187,14 @@ public final class SpotFindPanel extends JPanel {
         JPanel elevationLegend = new JPanel(new FlowLayout(FlowLayout.LEADING, 12, 6));
         elevationLegend.add(new JLabel("Elevation (lighter = lower)"));
         elevationLegend.add(legendItem("No data", MapPanel.NO_DATA_COLOR));
+        elevationLegend.add(elevationImportLegend);
         JPanel coverageLegend = new JPanel(new FlowLayout(FlowLayout.LEADING, 12, 6));
         coverageLegend.add(legendItem("Covered house", MapPanel.COVERED_HOUSE_COLOR));
         coverageLegend.add(legendItem("Covered road", MapPanel.COVERED_ROAD_COLOR));
         coverageLegend.add(legendItem("Uncovered", MapPanel.UNCOVERED_COLOR));
         coverageLegend.add(legendItem("No data", MapPanel.NO_DATA_COLOR));
         coverageLegend.add(legendItem("Selected station", MapPanel.STATION_COLOR));
+        coverageLegend.add(coverageImportLegend);
         mapLegend.add(elevationLegend, "Elevation");
         mapLegend.add(coverageLegend, "Coverage");
         mapLegend.setVisible(false);
@@ -202,14 +225,22 @@ public final class SpotFindPanel extends JPanel {
         }
         boolean showCoverage = coverageView.isSelected();
         mapPanel.setDisplayImage(showCoverage ? coverageImage : elevationImage);
-        mapPanel.setMarkers(showCoverage
-                ? selected.stream().map(station -> new RasterView.MarkerPoint(
-                        station.getRow(), station.getCol(), "", MapPanel.STATION_COLOR)).toList()
-                : List.of());
-        mapPanel.setRadiusCircles(showCoverage
-                ? selected.stream().map(station -> new RasterView.RadiusCircle(
-                        station.getRow(), station.getCol(), station.getRadius(), MapPanel.STATION_COLOR)).toList()
-                : List.of());
+        List<RasterView.MarkerPoint> markers = new ArrayList<>();
+        List<RasterView.RadiusCircle> circles = new ArrayList<>();
+        if (showCoverage) {
+            for (int i = 0; i < selected.size(); i++) {
+                Station station = selected.get(i);
+                Color color = i < importedStations.size() ? IMPORTED_STATION_COLOR : MapPanel.STATION_COLOR;
+                markers.add(new RasterView.MarkerPoint(station.getRow(), station.getCol(), "", color));
+                circles.add(new RasterView.RadiusCircle(station.getRow(), station.getCol(), station.getRadius(), color));
+            }
+        } else {
+            for (StationCsv.Location station : importedStations) {
+                markers.add(new RasterView.MarkerPoint(station.row(), station.col(), "", IMPORTED_STATION_COLOR));
+            }
+        }
+        mapPanel.setMarkers(markers);
+        mapPanel.setRadiusCircles(circles);
         legendLayout.show(mapLegend, showCoverage ? "Coverage" : "Elevation");
     }
 
@@ -233,15 +264,31 @@ public final class SpotFindPanel extends JPanel {
         mapPanel.setRaster(viewRaster, elevationImage);
         saveImageButton.setEnabled(elevationImage != null);
         usingCityRaster = fromCity;
+        mapLegend.setVisible(true);
+        setImportedStations(List.of());
+        updateCityRasterButton();
+    }
+
+    private void setImportedStations(List<StationCsv.Location> stations) {
+        importedStations = stations;
+        boolean hasStations = !stations.isEmpty();
+        importSummary.setText(hasStations ? "Imported stations " + stations.size() : "");
+        elevationImportLegend.setVisible(hasStations);
+        coverageImportLegend.setVisible(hasStations);
         coverageMask = null;
         coverageImage = null;
         selected = List.of();
         resultSummary.setText("");
         elevationView.setSelected(true);
         coverageView.setEnabled(false);
-        mapLegend.setVisible(true);
         updateMapView();
-        updateCityRasterButton();
+        updateImportButtons();
+    }
+
+    private void updateImportButtons() {
+        boolean available = elevation != null && !planningProgress.isVisible();
+        importStationsButton.setEnabled(available);
+        clearStationsButton.setEnabled(available && !importedStations.isEmpty());
     }
 
     private void updateCityRasterButton() {
@@ -258,6 +305,26 @@ public final class SpotFindPanel extends JPanel {
                 JOptionPane.showMessageDialog(this, "Could not read raster: " + ex.getMessage());
             }
         }
+    }
+
+    private void chooseStationCsv() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Import stations for the current raster");
+        chooser.setFileFilter(new FileNameExtensionFilter("Station CSV (*.csv)", "csv"));
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+            try {
+                importStations(chooser.getSelectedFile().toPath());
+            } catch (IOException ex) {
+                JOptionPane.showMessageDialog(this, ex.getMessage(), "Station import failed", JOptionPane.ERROR_MESSAGE);
+            }
+        }
+    }
+
+    void importStations(Path path) throws IOException {
+        if (elevation == null) {
+            throw new IOException("Generate a city or open a raster before importing stations.");
+        }
+        setImportedStations(StationCsv.read(path, elevation));
     }
 
     /** Reads the parameters and runs the planning calculations in the background. */
@@ -277,7 +344,7 @@ public final class SpotFindPanel extends JPanel {
             targetPercent = targetMode ? Double.parseDouble(targetField.getText()) : 0;
             antennaHeight = Double.parseDouble(antennaField.getText());
             radius = Double.parseDouble(radiusField.getText());
-            stride = parseCandidateStride(strideField.getText(), elevation);
+            stride = targetMode || k > 0 ? parseCandidateStride(strideField.getText(), elevation) : 1;
         } catch (NumberFormatException ex) {
             String message = targetMode
                     ? "Enter numbers for target coverage, antenna height and radius, and a valid candidate stride."
@@ -293,15 +360,24 @@ public final class SpotFindPanel extends JPanel {
             JOptionPane.showMessageDialog(this, "Radius must be finite and positive.");
             return;
         }
-        if (!checkMemoryBudget(elevation, radius, stride, targetMode ? Integer.MAX_VALUE : k)) {
+        if (!Double.isFinite(antennaHeight)) {
+            JOptionPane.showMessageDialog(this, "Antenna height must be finite.");
+            return;
+        }
+        List<StationCsv.Location> locations = importedStations;
+        if (!checkMemoryBudget(elevation, radius, stride, targetMode ? Integer.MAX_VALUE : k, locations.size())) {
             return;
         }
 
         Layer input = elevation;
+        int previewWidth = elevationImage.getWidth();
+        int previewHeight = elevationImage.getHeight();
         planningWorker = new SwingWorker<>() {
             @Override
             protected PlanningResult doInBackground() {
                 SitePlanner planner = new SitePlanner(antennaHeight, radius);
+                List<Station> existingStations = locations.stream()
+                        .map(location -> location.toStation(input, antennaHeight, radius)).toList();
                 SitePlanner.CancellationCheck cancellation = () -> {
                     if (isCancelled()) {
                         throw new CancellationException("SpotFind planning was cancelled");
@@ -310,16 +386,16 @@ public final class SpotFindPanel extends JPanel {
                 SitePlanner.OptimizedPlan plan;
                 String summary;
                 if (targetMode) {
-                    plan = planner.planForCoverage(input, stride, targetPercent, cancellation,
+                    plan = planner.planForCoverage(input, stride, targetPercent, existingStations, cancellation,
                             this::setProgress);
-                    summary = formatTargetSummary(plan, targetPercent);
+                    summary = formatTargetSummary(plan, targetPercent, locations.size());
                 } else {
-                    plan = planner.planBest(input, k, stride, cancellation, this::setProgress);
-                    summary = String.format(Locale.ROOT, "Coverage %.1f%%   |   Stations %d",
-                            plan.coveredPercent(), plan.stations().size());
+                    plan = planner.planBest(input, k, stride, existingStations, cancellation, this::setProgress);
+                    summary = String.format(Locale.ROOT, "Coverage %.1f%%   |   %s",
+                            plan.coveredPercent(), formatStationSummary(plan, locations.size()));
                 }
                 BufferedImage resultImage = MapPanel.renderCoverage(input, plan.coveredMask(),
-                        elevationImage.getWidth(), elevationImage.getHeight());
+                        previewWidth, previewHeight);
                 return new PlanningResult(plan.stations(), plan.coveredMask(), resultImage, summary);
             }
 
@@ -327,7 +403,7 @@ public final class SpotFindPanel extends JPanel {
             protected void done() {
                 setPlanningInProgress(false);
                 planningWorker = null;
-                if (elevation != input) {
+                if (elevation != input || importedStations != locations) {
                     return;
                 }
                 try {
@@ -392,7 +468,7 @@ public final class SpotFindPanel extends JPanel {
         return stride;
     }
 
-    private boolean checkMemoryBudget(Layer layer, double radius, int stride, int requestedStations) {
+    private boolean checkMemoryBudget(Layer layer, double radius, int stride, int requestedStations, int imported) {
         long cells = (long) layer.getNRows() * layer.getNCols();
         if (cells > Integer.MAX_VALUE) {
             JOptionPane.showMessageDialog(this,
@@ -404,7 +480,7 @@ public final class SpotFindPanel extends JPanel {
         long cols = layer.getNCols();
         long candidateRows = (rows + stride - 1) / stride;
         long candidateCols = (cols + stride - 1) / stride;
-        long candidateCapacity = candidateRows * candidateCols;
+        long candidateCapacity = requestedStations > 0 ? candidateRows * candidateCols : 0;
         long stationCapacity = Math.min(candidateCapacity, Math.max(0, requestedStations));
         double radiusCells = radius / layer.getCellSize();
         long reach = Double.isFinite(radiusCells)
@@ -414,7 +490,7 @@ public final class SpotFindPanel extends JPanel {
                 * Math.min(cols, MapPanel.MAX_PREVIEW_WIDTH);
         long estimatedBytes = saturatingAdd(
                 saturatingAdd(saturatingMultiply(candidateCapacity, 16),
-                        saturatingMultiply(stationCapacity, 64)),
+                        saturatingMultiply(stationCapacity + imported, 64)),
                 saturatingAdd((cells + 7) / 8,
                         saturatingAdd((windowCells + 7) / 8, saturatingMultiply(previewCells, 4))));
         long used = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
@@ -448,14 +524,22 @@ public final class SpotFindPanel extends JPanel {
         }
     }
 
-    private static String formatTargetSummary(SitePlanner.OptimizedPlan plan, double targetPercent) {
+    private static String formatTargetSummary(SitePlanner.OptimizedPlan plan, double targetPercent, int imported) {
         if (!plan.hasValidCells()) {
             return "No valid elevation cells";
         }
         String format = plan.targetReached()
-                ? "Target %s%% reached   |   Coverage %.1f%%   |   Recommended stations %d"
-                : "Target %s%% unreachable   |   Maximum coverage %.1f%%   |   Stations %d";
-        return String.format(Locale.ROOT, format, targetPercent, plan.coveredPercent(), plan.stations().size());
+                ? "Target %s%% reached   |   Coverage %.1f%%   |   %s"
+                : "Target %s%% unreachable   |   Maximum coverage %.1f%%   |   %s";
+        String stations = imported == 0 && plan.targetReached()
+                ? "Recommended stations " + plan.stations().size() : formatStationSummary(plan, imported);
+        return String.format(Locale.ROOT, format, targetPercent, plan.coveredPercent(), stations);
+    }
+
+    private static String formatStationSummary(SitePlanner.OptimizedPlan plan, int imported) {
+        int total = plan.stations().size();
+        return imported == 0 ? "Stations " + total
+                : String.format(Locale.ROOT, "Stations %d (%d imported, %d new)", total, imported, total - imported);
     }
 
     private void setPlanningInProgress(boolean inProgress) {
@@ -476,6 +560,7 @@ public final class SpotFindPanel extends JPanel {
         }
         planningProgress.setVisible(inProgress);
         updateCityRasterButton();
+        updateImportButtons();
     }
 
     private void chooseSaveImage() {

@@ -53,6 +53,36 @@ class SitePlannerTest {
     }
 
     @Test
+    void importedCoverageIsTheStartingPointForBothPlanningModes() {
+        Layer elevation = elevation(5, 5, 5, 5, 5, 5, 5, 5);
+        SitePlanner shortRangePlanner = new SitePlanner(10, 2);
+        Station existing = new Station(0, 1, 5, 10, 2);
+        List<Station> imported = List.of(existing);
+
+        var baseline = shortRangePlanner.planBest(elevation, 0, 1, imported, null, null);
+        assertEquals(imported, baseline.stations());
+        assertEquals(4, baseline.coveredMask().cardinality());
+        assertEquals(50.0, baseline.coveredPercent());
+
+        var expanded = shortRangePlanner.planBest(elevation, 1, 1, imported, null, null);
+        assertEquals(List.of(1, 5), expanded.stations().stream().map(Station::getCol).toList());
+        assertEquals(100.0, expanded.coveredPercent());
+
+        var target = shortRangePlanner.planForCoverage(elevation, 1, 50, imported, null, null);
+        assertTrue(target.targetReached());
+        assertEquals(imported, target.stations());
+        assertEquals(baseline.coveredMask(), target.coveredMask());
+
+        var higherTarget = shortRangePlanner.planForCoverage(elevation, 1, 100, imported, null, null);
+        assertTrue(higherTarget.targetReached());
+        assertEquals(List.of(1, 5), higherTarget.stations().stream().map(Station::getCol).toList());
+
+        var all = shortRangePlanner.planBest(elevation, 8, 1, imported, null, null);
+        assertEquals(8, all.stations().size());
+        assertEquals(8, all.stations().stream().map(Station::getCol).distinct().count());
+    }
+
+    @Test
     void optimizedWindowCoverageMatchesReferenceOnFlatAndObstructedRasters() {
         assertOptimizedMatchesReference(new double[][]{
                 {5, 5, 5, 5, 5, 5, 5},

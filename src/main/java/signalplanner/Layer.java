@@ -170,6 +170,14 @@ public class Layer {
         return yll + (nRows - row - 0.5) * cellSize;
     }
 
+    int columnAt(double x) {
+        return (int) Math.floor((x - xll) / cellSize);
+    }
+
+    int rowAt(double y) {
+        return nRows - 1 - (int) Math.floor((y - yll) / cellSize);
+    }
+
     public String getName() { return name; }
     public int getNRows() { return nRows; }
     public int getNCols() { return nCols; }
