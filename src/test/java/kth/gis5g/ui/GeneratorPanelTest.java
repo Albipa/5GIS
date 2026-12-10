@@ -107,9 +107,60 @@ class GeneratorPanelTest {
         });
     }
 
+    @Test
+    void heightParametersAreVisibleOnlyForTheSelectedHeightMode() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            GeneratorPanel panel = new GeneratorPanel();
+            JLabel centerBoostLabel = findLabel(panel, "Centre boost (m)");
+            JTextField centerBoostField = findTextField(panel, "centerBoost");
+            JLabel noiseSigmaLabel = findLabel(panel, "Noise sigma (m)");
+            JTextField noiseSigmaField = findTextField(panel, "noiseSigma");
+            JLabel baseHeightLabel = findLabel(panel, "Base (m)");
+            JTextField baseHeightField = findTextField(panel, "baseHeight");
+            JLabel floorHeightLabel = findLabel(panel, "Floor height (m)");
+            JTextField floorHeightField = findTextField(panel, "floorHeight");
+            JLabel maxHeightLabel = findLabel(panel, "Maximum (m)");
+            JTextField maxHeightField = findTextField(panel, "maxHeight");
+
+            assertTrue(centerBoostLabel.isVisible());
+            assertTrue(centerBoostField.isVisible());
+            assertTrue(noiseSigmaLabel.isVisible());
+            assertTrue(noiseSigmaField.isVisible());
+
+            panel.setParams(params(CityParams.HeightMode.UNIFORM_RANDOM));
+            assertFalse(centerBoostLabel.isVisible());
+            assertFalse(centerBoostField.isVisible());
+            assertFalse(noiseSigmaLabel.isVisible());
+            assertFalse(noiseSigmaField.isVisible());
+
+            panel.setParams(params(CityParams.HeightMode.CONSTANT));
+            assertFalse(centerBoostLabel.isVisible());
+            assertFalse(centerBoostField.isVisible());
+            assertFalse(noiseSigmaLabel.isVisible());
+            assertFalse(noiseSigmaField.isVisible());
+            assertTrue(baseHeightLabel.isVisible());
+            assertTrue(baseHeightField.isVisible());
+            assertTrue(floorHeightLabel.isVisible());
+            assertTrue(floorHeightField.isVisible());
+            assertTrue(maxHeightLabel.isVisible());
+            assertTrue(maxHeightField.isVisible());
+
+            panel.setParams(params(CityParams.HeightMode.CITY_CENTER_FALLOFF));
+            assertTrue(centerBoostLabel.isVisible());
+            assertTrue(centerBoostField.isVisible());
+            assertTrue(noiseSigmaLabel.isVisible());
+            assertTrue(noiseSigmaField.isVisible());
+        });
+    }
+
     private static CityParams params(CityParams.SeedStyle seedStyle) {
         return new CityParams(4, 4, 1, 1, 1, 1, seedStyle, 0.2, 2, 0.1, true,
                 CityParams.HeightMode.CONSTANT, 3, 0, 0, 3, 6);
+    }
+
+    private static CityParams params(CityParams.HeightMode heightMode) {
+        return new CityParams(4, 4, 1, 1, 1, 1, CityParams.SeedStyle.JITTERED_GRID, 0.2, 0, 0.1, true,
+                heightMode, 3, 0, 0, 3, 6);
     }
 
     private static JLabel findLabel(Container container, String text) {

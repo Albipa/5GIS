@@ -72,8 +72,10 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
     private final JComboBox<HeightMode> heightModeBox = new JComboBox<>(HeightMode.values());
     private final JTextField baseHeightField = field("6", "baseHeight",
             "Base building height in metres.");
+    private final JLabel centerBoostLabel = new JLabel("Centre boost (m)");
     private final JTextField centerBoostField = field("24", "centerBoost",
             "Additional height near the city centre, in metres.");
+    private final JLabel noiseSigmaLabel = new JLabel("Noise sigma (m)");
     private final JTextField noiseSigmaField = field("2", "noiseSigma",
             "Gaussian height variation (standard deviation) in metres.");
     private final JTextField floorHeightField = field("3", "floorHeight",
@@ -109,8 +111,10 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
         seedStyleBox.setSelectedItem(SeedStyle.JITTERED_GRID);
         heightModeBox.setSelectedItem(HeightMode.CITY_CENTER_FALLOFF);
         seedStyleBox.addActionListener(event -> updateBlockParameterVisibility());
+        heightModeBox.addActionListener(event -> updateHeightParameterVisibility());
         buildPanel();
         updateBlockParameterVisibility();
+        updateHeightParameterVisibility();
         updatePreview();
     }
 
@@ -217,8 +221,8 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
         row = addRow(group, row, "Mode", register(heightModeBox,
                 "Height distribution used for buildings."));
         row = addRow(group, row, "Base (m)", register(baseHeightField));
-        row = addRow(group, row, "Centre boost (m)", register(centerBoostField));
-        row = addRow(group, row, "Noise sigma (m)", register(noiseSigmaField));
+        row = addRow(group, row, centerBoostLabel, register(centerBoostField));
+        row = addRow(group, row, noiseSigmaLabel, register(noiseSigmaField));
         row = addRow(group, row, "Floor height (m)", register(floorHeightField));
         addRow(group, row, "Maximum (m)", register(maxHeightField));
         return group;
@@ -318,6 +322,16 @@ public final class GeneratorPanel extends JPanel implements ToolPanel {
         lloydIterationsField.setVisible(seedStyle == SeedStyle.RELAXED);
         jitterField.getParent().revalidate();
         jitterField.getParent().repaint();
+    }
+
+    private void updateHeightParameterVisibility() {
+        boolean usesCenterFalloff = heightModeBox.getSelectedItem() == HeightMode.CITY_CENTER_FALLOFF;
+        centerBoostLabel.setVisible(usesCenterFalloff);
+        centerBoostField.setVisible(usesCenterFalloff);
+        noiseSigmaLabel.setVisible(usesCenterFalloff);
+        noiseSigmaField.setVisible(usesCenterFalloff);
+        heightModeBox.getParent().revalidate();
+        heightModeBox.getParent().repaint();
     }
 
     private void resetSettings() {

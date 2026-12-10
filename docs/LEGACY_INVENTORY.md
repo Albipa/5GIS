@@ -4,13 +4,13 @@ Status: the original `Legacy/` sources remain unchanged. The selected raster cla
 
 ## Project integration build
 
-The legacy sources were imported into the Maven layout, preserving their packages. The project build uses Java 17 and Spring Boot 3.5.7. `src/main/java/se/kth/ag2411/mapalgebra/Layer.java` has been extended for the ASCII-grid requirements; the original `Legacy/Layer.java` remains unchanged. See `SOURCES.md` for the adaptation log.
+The legacy sources were imported into the Maven layout, preserving their packages. The project build uses Java 25 and Spring Boot 3.5.7. `src/main/java/se/kth/ag2411/mapalgebra/Layer.java` has been extended for the ASCII-grid requirements; the original `Legacy/Layer.java` remains unchanged. See `SOURCES.md` for the adaptation log.
 
 ## 1. Build/runtime facts
 
 | Item | Finding |
 |---|---|
-| Java source level | Java 17, configured by `pom.xml`. |
+| Java source level | Java 25, configured by `pom.xml`. |
 | Build tool | Maven, configured by `pom.xml`. |
 | Dependencies | Spring Boot 3.5.7 starter and test dependencies; raster, generator, and Swing UI code use JDK APIs. |
 | GUI toolkit | Swing/AWT. `Ex03` creates a `JFrame`/`JScrollPane`; `MapPanel` extends `JPanel` and draws a scaled `BufferedImage`. |
